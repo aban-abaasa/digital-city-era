@@ -328,12 +328,16 @@ export const createPurchaseOrder = async (orderData) => {
     const { data: { user } } = await supabase.auth.getUser();
     const managerId = user?.id || getManagerId();
 
-    const subtotal = (orderData.items || []).reduce(
+    const orderItems = orderData.items || [];
+    const subtotal = orderItems.reduce(
       (sum, item) => sum + (item.quantity || 0) * (item.unit_price || 0),
       0
     );
     const taxAmount = subtotal * 0.18;
     const totalAmount = subtotal + taxAmount;
+    const needsSupplierQuote = orderItems.length === 0 || orderItems.some((item) => (
+      item.requires_supplier_quote || Number(item.unit_price ?? item.unitPrice ?? item.price ?? 0) <= 0
+    ));
 
     const poNumber = `PO-${Date.now().toString().slice(-8)}`;
 
@@ -396,11 +400,11 @@ export const createPurchaseOrder = async (orderData) => {
       delivery_address:      deliveryAddress,
       delivery_instructions: deliveryInstructions,
       priority:              orderData.priority || 'normal',
-      // A manager who picked a supplier from the active directory is allowed
-      // to send the order straight to that supplier. A blank request asks the
-      // supplier to propose the products; a priced order is already complete.
+      // A manager who picked a supplier from the active directory can send the
+      // order directly. When no supplier price is published, the supplier
+      // quotes the requested products using the admin price as a starting point.
       status:                'sent_to_supplier',
-      supplier_quote_status: (orderData.items || []).length ? 'not_requested' : 'awaiting_supplier_quote',
+      supplier_quote_status: needsSupplierQuote ? 'awaiting_supplier_quote' : 'not_requested',
       subtotal:              subtotal,
       tax_amount:            taxAmount,
       total_amount:          totalAmount,

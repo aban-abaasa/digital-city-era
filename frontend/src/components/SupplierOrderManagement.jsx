@@ -2424,8 +2424,11 @@ const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, 
 
       if (response.success) {
         const supplierName = suppliers.find((supplier) => supplier.id === selectedSupplier)?.company_name || 'the selected supplier';
+        const quoteRequested = response.order?.supplier_quote_status === 'awaiting_supplier_quote';
         const successMsg = orderItems.length
-          ? `Order${response.order?.po_number ? ` ${response.order.po_number}` : ''} sent directly to ${supplierName}. No store-admin approval is needed.`
+          ? quoteRequested
+            ? `Supply request${response.order?.po_number ? ` ${response.order.po_number}` : ''} sent directly to ${supplierName}. The supplier can revise the starting prices before you approve the quote.`
+            : `Order${response.order?.po_number ? ` ${response.order.po_number}` : ''} sent directly to ${supplierName}. No store-admin approval is needed.`
           : `Supply request sent directly to ${supplierName}. No store-admin approval or supplier application is needed.`;
         alert(successMsg);
         onSuccess();
@@ -2558,7 +2561,7 @@ const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, 
               {/* 2. Products: a grid you tap */}
               <section className={`co-section${errors.items ? ' has-error' : ''}`} ref={sectionRefs.items}>
                 <h2 className="co-open-title"><span aria-hidden="true">🛒</span> Starter products <span className="ml-2 text-xs font-medium text-gray-500">Optional</span></h2>
-                <p className="mb-3 text-sm text-gray-600">Add a suggested list or leave it empty and let the supplier propose what they can provide.</p>
+                <p className="mb-3 text-sm text-gray-600">Pick products from your store list, even when this supplier has not published a price. Admin supply prices are prefilled when available; the supplier can revise prices before you approve the final quote.</p>
                 <OrderItemsSelector
                   orderItems={orderItems}
                   onItemsChange={(items) => { setOrderItems(items); setErrors((previous) => ({ ...previous, items: undefined })); }}

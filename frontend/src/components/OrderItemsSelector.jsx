@@ -112,7 +112,7 @@ const OrderItemsSelector = ({
       const storeIds = (supplierStores || []).map(store => store.id);
       if (storeIds.length) {
         const { data: posProducts, error: posError } = await supabase.from('products')
-          .select('id, name, sku, barcode, cost_price, wholesale_price, selling_price, price, images, is_active')
+          .select('id, name, sku, barcode, cost_price, wholesale_price, accepted_supplier_price, purchasing_price_source, selling_price, price, images, is_active')
           .in('supermarket_id', storeIds)
           .eq('is_active', true)
           .order('name');
@@ -125,7 +125,9 @@ const OrderItemsSelector = ({
           sku: product.sku || '',
           description: `POS product${product.sku ? ` · SKU ${product.sku}` : ''}`,
           price_per_unit: Number(product.wholesale_price) || Number(product.cost_price) || Number(product.selling_price) || Number(product.price) || 0,
-          admin_buying_price: Number(product.wholesale_price) || Number(product.cost_price) || 0,
+          admin_buying_price: product.purchasing_price_source === 'supplier'
+            ? Number(product.accepted_supplier_price) || Number(product.wholesale_price) || Number(product.cost_price) || 0
+            : Number(product.wholesale_price) || Number(product.cost_price) || 0,
           admin_selling_price: Number(product.selling_price) || Number(product.price) || 0,
           unit: 'unit', category: 'POS inventory', min_order_qty: 1,
           image_url: Array.isArray(product.images) ? product.images[0] : product.images || null,
@@ -188,15 +190,26 @@ const OrderItemsSelector = ({
     || null
   );
 
-  const priceFor = (product) => pricingMode === 'supplier_price'
-    ? (Number(supplierOfferFor(product)?.price_per_unit) || 0)
-    : (Number(product.wholesale_price) || Number(product.cost_price) || 0);
+  const adminSupplyPriceFor = (product) => (
+    product.purchasing_price_source === 'supplier'
+      ? Number(product.accepted_supplier_price) || Number(product.wholesale_price) || Number(product.cost_price) || 0
+      : Number(product.wholesale_price) || Number(product.cost_price) || 0
+  );
+  const priceFor = (product) => {
+    if (pricingMode === 'supplier_price') {
+      if (!supplierId) return 0;
+      return Number(supplierOfferFor(product)?.price_per_unit) || adminSupplyPriceFor(product);
+    }
+    return adminSupplyPriceFor(product) || Number(supplierOfferFor(product)?.price_per_unit) || 0;
+  };
 
   const addSupplierCatalogItem = (catalogItem) => {
+    const publishedSupplierPrice = Number(catalogItem.price_per_unit) || 0;
     const unitPrice = pricingMode === 'admin_price'
-      ? (Number(catalogItem.admin_buying_price) || Number(catalogItem.price_per_unit) || 0)
-      : (Number(catalogItem.price_per_unit) || 0);
-    if (!unitPrice) {
+      ? (Number(catalogItem.admin_buying_price) || publishedSupplierPrice)
+      : publishedSupplierPrice;
+    const requiresSupplierQuote = Boolean(supplierId) && publishedSupplierPrice <= 0;
+    if (!unitPrice && !requiresSupplierQuote) {
       toast.warning('This supplier has not published a price for this item.');
       return;
     }
@@ -223,6 +236,7 @@ const OrderItemsSelector = ({
       unit_type: catalogItem.unit || 'units',
       unit_price: unitPrice,
       buying_price: unitPrice,
+      requires_supplier_quote: requiresSupplierQuote,
       total: quantity * unitPrice,
       margin: 0,
       margin_percent: '0.0'
@@ -236,7 +250,8 @@ const OrderItemsSelector = ({
       itemCount: updated.length,
       totalUnits: updated.reduce((sum, row) => sum + Number(row.quantity || 0), 0)
     });
-    toast.success(`${catalogItem.name} added to the order`);
+    if (requiresSupplierQuote) toast.info(`${catalogItem.name} added; the supplier can provide or revise its price.`);
+    else toast.success(`${catalogItem.name} added to the order`);
   };
 
   const loadProducts = async () => {
@@ -292,6 +307,8 @@ const OrderItemsSelector = ({
           selling_price,
           cost_price,
           wholesale_price,
+          accepted_supplier_price,
+          purchasing_price_source,
           category_id,
           supermarket_id,
           images,
@@ -428,8 +445,11 @@ const OrderItemsSelector = ({
 
   // Tapping a tile adds the product straight away with a quantity of 1; tapping again adds one more.
   const addCatalogProduct = (product) => {
+    const offer = supplierId ? supplierOfferFor(product) : null;
+    const publishedSupplierPrice = Number(offer?.price_per_unit) || 0;
     const unitPriceForProduct = priceFor(product);
-    if (unitPriceForProduct <= 0) {
+    const requiresSupplierQuote = Boolean(supplierId) && publishedSupplierPrice <= 0;
+    if (unitPriceForProduct <= 0 && !requiresSupplierQuote) {
       toast.warning(!supplierId && pricingMode === 'supplier_price'
         ? 'Choose a supplier first to see its prices.'
         : pricingMode === 'supplier_price'
@@ -444,10 +464,7 @@ const OrderItemsSelector = ({
       return;
     }
 
-    const offer = supplierId ? supplierOfferFor(product) : null;
-    const buyingPriceForProduct = pricingMode === 'supplier_price'
-      ? unitPriceForProduct
-      : (Number(product.cost_price) || 0);
+    const buyingPriceForProduct = unitPriceForProduct;
     commit([...orderItems, {
       id: Date.now(),
       product_id: product.id,
@@ -459,6 +476,7 @@ const OrderItemsSelector = ({
       unit_type: 'units',
       units_per_box: 12,
       unit_price: unitPriceForProduct,
+      requires_supplier_quote: requiresSupplierQuote,
       batch_number: offer?.next_batch_number || '',
       expiry_date: offer?.next_expiry_date || '',
       supplier_catalog_item_id: offer?.id || null,
@@ -470,6 +488,7 @@ const OrderItemsSelector = ({
         : '0.0',
       current_stock: product.current_stock || 0
     }]);
+    if (requiresSupplierQuote) toast.info(`${product.name} added; the supplier can provide or revise its price.`);
   };
 
   const editItem = (index) => {
@@ -637,12 +656,12 @@ const OrderItemsSelector = ({
                   key={item.id}
                   image={item.image_url}
                   name={item.name}
-                  price={<>
+                  price={Number(item.price_per_unit) > 0 ? <>
                     {item.expiry_discount_percent > 0 && <s className="ois-was">{formatCurrency(item.list_price)}</s>}
                     {formatCurrency(item.price_per_unit)}<small> / {item.unit || 'unit'}</small>
-                  </>}
+                  </> : 'Supplier quote needed'}
                   sub={[item.barcode ? `Barcode ${item.barcode}` : null, `Min ${item.min_order_qty || 1}`, item.admin_selling_price > 0 ? `Sell ${formatCurrency(item.admin_selling_price)}` : null].filter(Boolean).join(' · ')}
-                  note={item.next_expiry_date ? `Batch ${item.next_batch_number || '—'} · Expires ${item.next_expiry_date}${item.expiry_discount_percent > 0 ? ` · −${item.expiry_discount_percent}%` : ''}` : null}
+                  note={item.next_expiry_date ? `Batch ${item.next_batch_number || '—'} · Expires ${item.next_expiry_date}${item.expiry_discount_percent > 0 ? ` · −${item.expiry_discount_percent}%` : ''}` : Number(item.price_per_unit) > 0 ? null : 'Add it to request a supplier price'}
                   qty={idx >= 0 ? (orderItems[idx]?.display_quantity ?? orderItems[idx]?.quantity) : null}
                   onStep={(delta) => bumpItem(idx, delta)}
                   onAdd={() => addSupplierCatalogItem(item)}
@@ -667,8 +686,9 @@ const OrderItemsSelector = ({
             const offer = supplierId ? supplierOfferFor(product) : null;
             const offerPrice = Number(offer?.price_per_unit) || 0;
             const idx = rowIndexOfProduct(product.id);
+            const requiresSupplierQuote = Boolean(supplierId) && offerPrice <= 0;
             const noPriceText = needsSupplierFirst ? 'Pick a supplier'
-              : pricingMode === 'supplier_price' && supplierId ? 'Not in supplier list'
+              : supplierId ? 'Supplier quote needed'
               : 'No price yet';
             return (
               <OisTile
@@ -677,10 +697,10 @@ const OrderItemsSelector = ({
                 name={product.name}
                 price={price > 0 ? formatCurrency(price) : noPriceText}
                 sub={[product.barcode ? `Barcode ${product.barcode}` : null, product.sku ? `SKU ${product.sku}` : null, pricingMode === 'admin_price' && offerPrice > 0 ? `Supplier ${formatCurrency(offerPrice)}` : null, `Stock ${product.current_stock || 0}`].filter(Boolean).join(' · ')}
-                note={offer?.next_expiry_date ? `Batch ${offer.next_batch_number || '—'} · Expires ${offer.next_expiry_date}` : pricingMode === 'supplier_price' && price > 0 ? 'Supplier price' : null}
+                note={offer?.next_expiry_date ? `Batch ${offer.next_batch_number || '—'} · Expires ${offer.next_expiry_date}` : requiresSupplierQuote ? (price > 0 ? 'Admin supply price · supplier can revise' : 'No supplier price published · request a quote') : supplierId && price > 0 ? 'Supplier price' : null}
                 qty={idx >= 0 ? (orderItems[idx]?.display_quantity ?? orderItems[idx]?.quantity) : null}
                 onStep={(delta) => bumpItem(idx, delta)}
-                dimmed={price <= 0}
+                dimmed={price <= 0 && !requiresSupplierQuote}
                 onAdd={() => addCatalogProduct(product)}
               />
             );
@@ -707,7 +727,11 @@ const OrderItemsSelector = ({
                     <span className="ois-row-main">
                       <span className="ois-row-name">{item.product_name}</span>
                       <span className="ois-row-sub">
-                        {formatCurrency(item.unit_price)} × {item.quantity}{item.unit_type === 'boxes' ? ` (${item.display_quantity} boxes)` : ''}
+                        {item.requires_supplier_quote
+                          ? Number(item.unit_price) > 0
+                            ? `${formatCurrency(item.unit_price)} × ${item.quantity} · admin supply price, supplier quote pending`
+                            : `Supplier quote requested · ${item.quantity} units`
+                          : `${formatCurrency(item.unit_price)} × ${item.quantity}`}{item.unit_type === 'boxes' ? ` (${item.display_quantity} boxes)` : ''}
                         {item.barcode ? ` · Barcode ${item.barcode}` : ''}
                         {item.batch_number || item.expiry_date ? ` · Batch ${item.batch_number || '—'}${item.expiry_date ? ` · Expires ${item.expiry_date}` : ''}` : ''}
                       </span>

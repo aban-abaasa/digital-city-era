@@ -138,8 +138,8 @@ const PurchaseOrderQuoteEditor = ({
       setError('Add at least one product to the proposal.');
       return;
     }
-    if (normalized.some((item) => !item.product_name || !Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isFinite(item.unit_price) || item.unit_price < 0)) {
-      setError('Each product needs a name, quantity above zero, and a valid unit price.');
+    if (normalized.some((item) => !item.product_name || !Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isFinite(item.unit_price) || item.unit_price <= 0)) {
+      setError('Each product needs a name, quantity above zero, and a unit price above zero.');
       return;
     }
     setError('');
@@ -155,7 +155,7 @@ const PurchaseOrderQuoteEditor = ({
           <p className="mt-1 text-sm text-gray-600">
             {isManager
               ? 'Adjust the products, quantities, and prices. Approving this list sets the order total and unlocks admin payment approval.'
-              : 'Choose products you can supply, set quantities and prices, then send your proposal to the manager.'}
+              : 'Review the requested products and quantities. Admin supply prices are prefilled when available; set or revise each price before sending your proposal.'}
           </p>
         </div>
       </div>
@@ -210,7 +210,7 @@ const PurchaseOrderQuoteEditor = ({
             </label>
             <label className="text-xs font-semibold text-gray-600">
               Unit price (UGX)
-              <input type="number" min="0" step="any" value={item.unit_price} onChange={(event) => updateItem(index, 'unit_price', event.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900" />
+              <input type="number" min="0.01" step="any" value={item.unit_price} onChange={(event) => updateItem(index, 'unit_price', event.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900" />
             </label>
             <button type="button" onClick={() => removeItem(index)} aria-label={`Remove ${item.product_name || 'product'}`} className="flex h-10 items-center justify-center rounded-md border border-red-200 text-red-600 hover:bg-red-50"><FiTrash2 /></button>
           </div>
