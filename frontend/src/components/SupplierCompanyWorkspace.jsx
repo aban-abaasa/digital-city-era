@@ -55,6 +55,10 @@ const SupplierCompanyWorkspace = ({ user, companyName }) => {
         p_company_supplier_id: user.supplier_company_id
       });
       if (membershipError) throw membershipError;
+      const { data: coverage, error: coverageError } = await supabase.rpc('get_supplier_company_coverage_v1', {
+        p_company_supplier_id: user.supplier_company_id
+      });
+      if (coverageError) throw coverageError;
       const companyMembers = (membershipRows || []).map((member) => ({
         id: member.id,
         auth_id: member.auth_id,
@@ -70,69 +74,20 @@ const SupplierCompanyWorkspace = ({ user, companyName }) => {
       }));
       let managerRows = companyMembers.filter((member) => member.company_role === 'manager');
       let workerRows = companyMembers.filter((member) => member.company_role === 'supplier');
-
-      const workerIds = idSet(workerRows.map((item) => item.id), workerRows.map((item) => item.auth_id));
-      let applications = [];
-      let stores = [];
-      let supplierProfiles = [];
-      let products = [];
-      let stock = [];
-      let orders = [];
-
-      const companySupplierUserIds = idSet(
-        isAdmin ? [user.id, user.auth_id] : [],
-        isAdmin || isManager ? managerRows.flatMap((manager) => [manager.id, manager.auth_id]) : [],
-        isManager ? [user.id, user.auth_id] : []
-      );
-      const linkedUserIds = idSet(workerIds, companySupplierUserIds);
-
-      if (linkedUserIds.length) {
-        const [{ data: applicationRows }, { data: profiles }, { data: orderRows }] = await Promise.all([
-          supabase.from('supplier_applications')
-            .select('id, supermarket_id, supplier_user_id, business_name, status, product_categories, created_at')
-            .in('supplier_user_id', linkedUserIds),
-          supabase.from('suppliers').select('id, user_id, company_name, is_active').in('user_id', linkedUserIds),
-          supabase.from('purchase_orders')
-            .select('id, po_number, manager_id, supplier_id, supermarket_id, supplier_name, status, items, total_amount, ordered_at, updated_at')
-            .in('supplier_id', linkedUserIds).order('ordered_at', { ascending: false }).limit(500)
-        ]);
-        applications = applicationRows || [];
-        supplierProfiles = profiles || [];
-        orders = orderRows || [];
-
-        const { data: sharedStock } = await supabase.rpc('get_supplier_company_store_stock_v1', {
-          p_company_supplier_id: user.supplier_company_id
-        });
-        stock = (sharedStock?.products || []).map((item) => ({
-          product_id: item.product_id,
-          supermarket_id: item.supermarket_id,
-          quantity: item.current_stock ?? item.available_stock,
-          reorder_level: item.reorder_point
-        }));
-
-        const storeIds = idSet(applications.map((item) => item.supermarket_id), orders.map((item) => item.supermarket_id), stock.map((item) => item.supermarket_id));
-        if (storeIds.length) {
-          const { data: storeRows } = await supabase.from('supermarkets')
-            .select('id, name, location, address, is_active').in('id', storeIds).order('name');
-          stores = storeRows || [];
-        }
-
-        const supplierProfileIds = idSet(supplierProfiles.map((item) => item.id));
-        if (supplierProfileIds.length) {
-          const { data: catalogRows } = await supabase.from('products')
-            .select('id, name, sku, category, supplier_id, supermarket_id, is_active').in('supplier_id', supplierProfileIds).order('name');
-          products = (catalogRows || []).map((product) => {
-            const profile = supplierProfiles.find((item) => item.id === product.supplier_id);
-            const profileOwners = [...workerRows, ...managerRows, ...(isAdmin ? [{ ...user, full_name: companyName || user.full_name || 'Company account' }] : [])];
-            const owner = profileOwners.find((worker) => profile && (worker.id === profile.user_id || worker.auth_id === profile.user_id));
-            return {
-              ...product,
-              supplier_user_id: owner?.id || profile?.user_id
-            };
-          });
-        }
-
-      }
+      const applications = Array.isArray(coverage?.applications) ? coverage.applications : [];
+      const stores = Array.isArray(coverage?.stores) ? coverage.stores : [];
+      const products = Array.isArray(coverage?.products) ? coverage.products : [];
+      const orders = Array.isArray(coverage?.orders) ? coverage.orders : [];
+      const stock = Array.isArray(coverage?.stock) ? coverage.stock.map((item) => ({
+        product_id: item.product_id,
+        product_name: item.product_name,
+        sku: item.sku,
+        supplier_user_id: item.supplier_user_id,
+        supermarket_id: item.supermarket_id,
+        store_name: item.store_name,
+        quantity: item.current_stock ?? item.available_stock,
+        reorder_level: item.reorder_point
+      })) : [];
 
       const companyData = { managers: managerRows, workers: workerRows, applications, stores, products, stock, orders };
       setData(companyData);
@@ -258,9 +213,14 @@ const SupplierCompanyWorkspace = ({ user, companyName }) => {
   const applicationsForWorker = (worker) => data.applications.filter((application) => application.supplier_user_id === worker.id || application.supplier_user_id === worker.auth_id);
   const ordersForWorker = (worker) => data.orders.filter((order) => order.supplier_id === worker.id || order.supplier_id === worker.auth_id);
   const storesForWorker = (worker) => {
+    const workerIds = idSet(worker.id, worker.auth_id);
     const linked = applicationsForWorker(worker).map((application) => application.supermarket_id);
     const ordered = ordersForWorker(worker).map((order) => order.supermarket_id);
-    return idSet(linked, ordered).map((id) => ({ id, ...storesById.get(id), application: applicationsForWorker(worker).find((item) => item.supermarket_id === id) }));
+    const stocked = data.stock.filter((row) => workerIds.includes(row.supplier_user_id)).map((row) => row.supermarket_id);
+    const productStores = data.products
+      .filter((product) => workerIds.includes(product.supplier_user_id) && product.supermarket_id)
+      .map((product) => product.supermarket_id);
+    return idSet(linked, ordered, stocked, productStores).map((id) => ({ id, ...storesById.get(id), application: applicationsForWorker(worker).find((item) => item.supermarket_id === id) }));
   };
 
   const assignWorker = async (workerId, managerId) => {
@@ -319,7 +279,13 @@ const SupplierCompanyWorkspace = ({ user, companyName }) => {
     setAssigningWorker('');
   };
 
-  const filteredWorkers = data.workers.filter((worker) => `${worker.full_name || ''} ${worker.email || ''}`.toLowerCase().includes(search.toLowerCase()));
+  const currentUserIds = idSet(user?.id, user?.auth_id);
+  const roleScopedWorkers = isAdmin
+    ? data.workers
+    : isManager
+      ? data.workers.filter((worker) => idSet(worker.company_manager_user_id).some((id) => currentUserIds.includes(id)))
+      : data.workers.filter((worker) => currentUserIds.includes(worker.id) || currentUserIds.includes(worker.auth_id));
+  const filteredWorkers = roleScopedWorkers.filter((worker) => `${worker.full_name || ''} ${worker.email || ''}`.toLowerCase().includes(search.toLowerCase()));
   const filteredPeople = useMemo(() => {
     const term = peopleSearch.trim().toLowerCase();
     if (!term) return [];
@@ -352,7 +318,11 @@ const SupplierCompanyWorkspace = ({ user, companyName }) => {
           </div>
           <div className="scw-store-list">
             {workerStores.length ? workerStores.map((store) => {
-              const appStatus = store.application?.status || (ordersForWorker(worker).some((order) => order.supermarket_id === store.id) ? 'active' : 'pending');
+              const workerIds = idSet(worker.id, worker.auth_id);
+              const hasOrders = ordersForWorker(worker).some((order) => order.supermarket_id === store.id);
+              const hasVisibleStock = data.stock.some((row) => row.supermarket_id === store.id && workerIds.includes(row.supplier_user_id));
+              const hasProducts = data.products.some((product) => product.supermarket_id === store.id && workerIds.includes(product.supplier_user_id));
+              const appStatus = store.application?.status || (hasOrders || hasVisibleStock || hasProducts ? 'active' : 'pending');
               const active = selectedStoreId === `${worker.id}:${store.id}`;
               return <div className="scw-store-wrap" key={`${worker.id}:${store.id}`}>
                 <button className={`scw-store-row${active ? ' selected' : ''}`} onClick={() => setSelectedStoreId(active ? null : `${worker.id}:${store.id}`)} aria-expanded={active}>
@@ -433,7 +403,7 @@ const SupplierCompanyWorkspace = ({ user, companyName }) => {
     <header className="scw-hero">
       <div><span className="scw-kicker">Supply company · {isAdmin ? 'Admin workspace' : isManager ? 'Manager workspace' : 'Supplier workspace'}</span>
         <h2>{isAdmin ? 'Your supply team, at a glance' : isManager ? 'Your assigned supply team' : 'The stores you serve'}</h2>
-        <p>{isAdmin ? 'Organize managers and supplier workers, track store approvals, and spot what is moving.' : isManager ? 'Supply stores yourself and manage the supplier workers assigned to your area.' : 'See your store assignments, product approvals, order activity, and stock levels.'}</p>
+        <p>{isAdmin ? 'Open any manager or supplier worker to review only their stores, products, orders, and visible stock.' : isManager ? 'Review your own stores and the stores, products, and visible stock of supplier workers assigned to you.' : 'See only your store assignments, products, order activity, and stock shared with your supplier account.'}</p>
       </div>
       <div className="scw-hero-actions">
         <button className="scw-button quiet" onClick={() => load(true)} disabled={refreshing}><FiRefreshCw className={refreshing ? 'scw-spin' : ''} /> Refresh</button>
@@ -487,7 +457,7 @@ const SupplierCompanyWorkspace = ({ user, companyName }) => {
       </section>}
 
       <section className="scw-card">
-        <div className="scw-section-head"><div><span className="scw-kicker">People & coverage</span><h3>{isAdmin ? 'Managers and their suppliers' : isManager ? 'Your supply work and assigned suppliers' : 'Your supply coverage'}</h3><p>Open a person, then open a store to see products and stock.</p></div>
+        <div className="scw-section-head"><div><span className="scw-kicker">People & coverage</span><h3>{isAdmin ? 'Managers and their suppliers' : isManager ? 'Your supply work and assigned suppliers' : 'Your supply coverage'}</h3><p>{isAdmin ? 'Open a manager or supplier worker, then open a store to see that person’s products and visible stock.' : isManager ? 'Open yourself or an assigned supplier worker, then open a store to see that person’s products and visible stock.' : 'Open your supplier profile, then a store to see your products and visible stock.'}</p></div>
           <label className="scw-search"><FiSearch /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search people" /></label>
         </div>
         {isAdmin ? <div className="scw-hierarchy">
@@ -525,11 +495,13 @@ function StoreProducts({ storeId, worker, products, stock, orders }) {
   const workerProducts = products.filter((product) => workerIds.includes(product.supplier_user_id)
     && (!product.supermarket_id || product.supermarket_id === storeId));
   const productMap = new Map(workerProducts.map((product) => [product.id, product]));
+  const workerStock = stock.filter((row) => row.supermarket_id === storeId && workerIds.includes(row.supplier_user_id));
+  const stockByProduct = new Map(workerStock.map((row) => [row.product_id, row]));
   const orderLines = orders.filter((order) => order.supermarket_id === storeId).flatMap((order) => Array.isArray(order.items) ? order.items : []);
   const orderProductIds = idSet(orderLines.map(lineProductId));
-  const productRows = idSet(workerProducts.map((product) => product.id), orderProductIds).map((id) => {
-    const product = productMap.get(id) || orderLines.find((line) => lineProductId(line) === id) || {};
-    const inventoryRow = stock.find((row) => row.supermarket_id === storeId && row.product_id === id);
+  const productRows = idSet(workerProducts.map((product) => product.id), orderProductIds, workerStock.map((row) => row.product_id)).map((id) => {
+    const product = productMap.get(id) || orderLines.find((line) => lineProductId(line) === id) || stockByProduct.get(id) || {};
+    const inventoryRow = stockByProduct.get(id);
     const itemStatus = product.supplier_link_active === false ? 'inactive' : product.is_active === false ? 'inactive' : 'active';
     return { id, name: product.name || product.product_name || 'Product', sku: product.sku, quantity: inventoryRow?.quantity, reorderLevel: inventoryRow?.reorder_level, itemStatus };
   });
