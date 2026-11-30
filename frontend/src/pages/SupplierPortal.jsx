@@ -1837,13 +1837,15 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
 
             {/* Quick Actions */}
             <div className="flex flex-col space-y-2">
-              <button 
-                onClick={() => setShowAddProductModal(true)}
-                className="px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all flex items-center space-x-2 font-medium shadow-lg"
-              >
-                <FiPlus className="h-4 w-4" />
-                <span>Add Product</span>
-              </button>
+              {canManageSupplierProducts && (
+                <button
+                  onClick={() => setShowAddProductModal(true)}
+                  className="px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all flex items-center space-x-2 font-medium shadow-lg"
+                >
+                  <FiPlus className="h-4 w-4" />
+                  <span>Add Product</span>
+                </button>
+              )}
               <button 
                 onClick={startEditingProfile}
                 className="px-4 py-2 bg-white text-purple-600 rounded-lg hover:bg-gray-100 transition-all flex items-center space-x-2 font-medium shadow-md hover:shadow-lg"
@@ -3258,6 +3260,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
   const portalRole = String(portalUser?.supplier_company_role || '').toLowerCase();
   const hasSupplierCompany = Boolean(portalUser?.supplier_company_id);
   const canUseSupplierTools = hasSupplierCompany && ['admin', 'manager', 'supplier'].includes(portalRole);
+  const canManageSupplierProducts = canUseSupplierTools && portalRole !== 'manager';
   // Business identity belongs to the company owner. Supplier workers and
   // their managers should not be asked to link their personal accounts to a
   // Pichin business profile.
@@ -3265,6 +3268,9 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
   useEffect(() => {
     if (!canUseBusinessProfile && activeTab === 'business-profile') setActiveTab('overview');
   }, [activeTab, canUseBusinessProfile]);
+  useEffect(() => {
+    if (!canManageSupplierProducts && activeTab === 'my-catalog') setActiveTab('overview');
+  }, [activeTab, canManageSupplierProducts]);
 
   const tabs = [
     { id: 'overview', label: 'Overview', icon: FiBarChart },
@@ -3279,7 +3285,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
     ...(canUseSupplierTools ? [{ id: 'deliveries', label: 'Deliveries', icon: FiTruck }] : []),
     ...(canUseSupplierTools ? [{ id: 'payments', label: 'Payments', icon: FiDollarSign }] : []),
     ...(canUseSupplierTools ? [{ id: 'confirmations', label: 'Payment Confirmations', icon: FiCheckCircle }] : []),
-    ...(canUseSupplierTools ? [{ id: 'my-catalog', label: 'Products', icon: FiStar }] : []),
+    ...(canManageSupplierProducts ? [{ id: 'my-catalog', label: 'Products', icon: FiStar }] : []),
     ...(canUseSupplierTools ? [{ id: 'farm-produce', label: 'Farm Produce', icon: FiShoppingCart }] : []),
     ...(canUseSupplierTools ? [{ id: 'price-analyst', label: 'Price Analyst', icon: FiTrendingUp }] : []),
     ...(canUseSupplierTools ? [{ id: 'supplier-network', label: 'Global Supplier Network', icon: FiSend }] : []),
@@ -3406,7 +3412,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
             {activeTab === 'confirmations' && <SupplierPaymentConfirmations />}
             {activeTab === 'performance' && renderPerformance()}
             {activeTab === 'notifications' && renderNotifications()}
-            {activeTab === 'my-catalog' && (
+            {activeTab === 'my-catalog' && canManageSupplierProducts && (
               <SupplierCatalogTab userId={supplierProfile.id} cacheUserId={supplierProfile.auth_id || getCachedIdentity()?.userId} />
             )}
             {activeTab === 'farm-produce' && (
@@ -3431,18 +3437,20 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
       </div>
 
       {/* Add Product Modal: the shared admin form in supplier mode, saving to the supplier's own catalog */}
-      <AddProductModal
-        isOpen={showAddProductModal}
-        onClose={() => setShowAddProductModal(false)}
-        mode="supplier"
-        enableCatalogProductSuggestions
-        supplierUserId={supplierProfile.id}
-        supplierAuthId={supplierProfile.auth_id || getCachedIdentity()?.userId}
-        onProductAdded={() => {
-          setShowAddProductModal(false);
-          setActiveTab('my-catalog');
-        }}
-      />
+      {canManageSupplierProducts && (
+        <AddProductModal
+          isOpen={showAddProductModal}
+          onClose={() => setShowAddProductModal(false)}
+          mode="supplier"
+          enableCatalogProductSuggestions
+          supplierUserId={supplierProfile.id}
+          supplierAuthId={supplierProfile.auth_id || getCachedIdentity()?.userId}
+          onProductAdded={() => {
+            setShowAddProductModal(false);
+            setActiveTab('my-catalog');
+          }}
+        />
+      )}
 
       {/* Delivery choice shown as part of supplier confirmation. */}
       {vehicleChoiceOrderId && (
