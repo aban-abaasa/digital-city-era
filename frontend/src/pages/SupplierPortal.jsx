@@ -12,7 +12,7 @@ import {
   FiBookmark, FiList, FiInfo, FiHelpCircle,
   FiMaximize, FiMinimize, FiRotateCw, FiUpload, FiPrinter,
   FiTag, FiHash, FiImage, FiCheckCircle, FiXCircle, FiUsers, FiUser,
-  FiShoppingCart, FiPercent, FiFlag, FiWifi, FiSend, FiFileText,
+  FiShoppingBag, FiShoppingCart, FiPercent, FiFlag, FiWifi, FiSend, FiFileText,
   FiMenu, FiX, FiChevronUp, FiBriefcase, FiSun, FiMoon
 } from 'react-icons/fi';
 import {
