@@ -29,7 +29,7 @@ import SupplierPaymentsPanel from '../components/SupplierPaymentsPanel';
 import SupplierDeliveries from '../components/SupplierDeliveries';
 import OrderPaymentTracker from '../components/OrderPaymentTracker';
 import PurchaseOrderQuoteEditor from '../components/PurchaseOrderQuoteEditor';
-import { SupplierApplicationsTab, SupplierCatalogTab } from '../components/SupplierMarketplace';
+import { SupplierCatalogTab } from '../components/SupplierMarketplace';
 import SupplierPriceAnalyst from '../components/SupplierPriceAnalyst';
 import SupplierNetwork from '../components/SupplierNetwork';
 import SupplierStoreInventory from '../components/SupplierStoreInventory';
@@ -3274,7 +3274,6 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
         ? [{ id: 'company', label: 'Stores & stock', icon: FiHome }]
         : []),
     ...(canUseBusinessProfile ? [{ id: 'business-profile', label: 'Use Your Business Profile', icon: FiBriefcase }] : []),
-    { id: 'supply-stores', label: 'Choose stores', icon: FiHome },
     ...(canUseSupplierTools ? [{ id: 'direct-sales', label: 'Supply POS', icon: FiShoppingBag }] : []),
     ...(canUseSupplierTools ? [{ id: 'orders', label: 'Orders & stock', icon: FiPackage }] : []),
     ...(canUseSupplierTools ? [{ id: 'deliveries', label: 'Deliveries', icon: FiTruck }] : []),
@@ -3357,7 +3356,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
             { id: 'orders', label: 'Orders' },
             { id: 'payments', label: 'Payments' },
             { id: 'ican-wallet', label: 'Wallet' }
-          ] : [{ id: 'supply-stores', label: 'Choose store' }])
+          ] : [])
         ]}
       />
 
@@ -3382,9 +3381,6 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
                   name: profile?.business_name || current.name
                 }))}
               />
-            )}
-            {activeTab === 'supply-stores' && supplierProfile.id && (
-              <SupplierApplicationsTab userId={supplierProfile.id} supplierProfile={supplierProfile} />
             )}
             {activeTab === 'profile' && renderProfile()}
             {activeTab === 'orders' && renderOrders()}
