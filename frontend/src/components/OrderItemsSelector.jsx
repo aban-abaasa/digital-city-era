@@ -13,6 +13,7 @@ import {
 import { toast } from 'react-toastify';
 import { supabase } from '../services/supabase';
 import { catalogItemOffer, groupBatchesByItem } from '../utils/supplierBatchExpiry';
+import { supplierCatalogTaxForPrice } from '../utils/supplierCatalogTax';
 import { normalizeName } from '../utils/addProductSmarts';
 import '../styles/supplier-order-create.css';
 
@@ -97,6 +98,10 @@ const OrderItemsSelector = ({
       };
       // Barcode/SKU let the receiving store match by code; older databases may not have the columns yet
       const loadCatalog = async () => {
+        const withVat = await buildCatalogQuery(`${baseCatalogColumns}, barcode, sku, tax_rate, tax_included`);
+        if (!withVat.error) return withVat;
+        const withTaxRate = await buildCatalogQuery(`${baseCatalogColumns}, barcode, sku, tax_rate`);
+        if (!withTaxRate.error) return withTaxRate;
         const withCodes = await buildCatalogQuery(`${baseCatalogColumns}, barcode, sku`);
         return withCodes.error ? buildCatalogQuery(baseCatalogColumns) : withCodes;
       };
@@ -651,6 +656,13 @@ const OrderItemsSelector = ({
           <div className="ois-grid">
             {shownCatalog.map((item) => {
               const idx = rowIndexOfCatalog(item.id);
+              const vat = supplierCatalogTaxForPrice(item.price_per_unit, item);
+              const vatNote = vat.taxRate > 0
+                ? vat.taxIncluded
+                  ? `VAT ${vat.taxRate}% included${vat.amount > 0 ? ` · ${formatCurrency(vat.taxAmount)}/${item.unit || 'unit'}` : ''}`
+                  : `VAT ${vat.taxRate}% added${vat.amount > 0 ? ` · buyer total ${formatCurrency(vat.totalPrice)}/${item.unit || 'unit'}` : ''}`
+                : '';
+              const batchNote = item.next_expiry_date ? `Batch ${item.next_batch_number || '—'} · Expires ${item.next_expiry_date}${item.expiry_discount_percent > 0 ? ` · −${item.expiry_discount_percent}%` : ''}` : '';
               return (
                 <OisTile
                   key={item.id}
@@ -661,7 +673,7 @@ const OrderItemsSelector = ({
                     {formatCurrency(item.price_per_unit)}<small> / {item.unit || 'unit'}</small>
                   </> : 'Supplier quote needed'}
                   sub={[item.barcode ? `Barcode ${item.barcode}` : null, `Min ${item.min_order_qty || 1}`, item.admin_selling_price > 0 ? `Sell ${formatCurrency(item.admin_selling_price)}` : null].filter(Boolean).join(' · ')}
-                  note={item.next_expiry_date ? `Batch ${item.next_batch_number || '—'} · Expires ${item.next_expiry_date}${item.expiry_discount_percent > 0 ? ` · −${item.expiry_discount_percent}%` : ''}` : Number(item.price_per_unit) > 0 ? null : 'Add it to request a supplier price'}
+                  note={[batchNote, vatNote, Number(item.price_per_unit) > 0 ? '' : 'Add it to request a supplier price'].filter(Boolean).join(' · ') || null}
                   qty={idx >= 0 ? (orderItems[idx]?.display_quantity ?? orderItems[idx]?.quantity) : null}
                   onStep={(delta) => bumpItem(idx, delta)}
                   onAdd={() => addSupplierCatalogItem(item)}

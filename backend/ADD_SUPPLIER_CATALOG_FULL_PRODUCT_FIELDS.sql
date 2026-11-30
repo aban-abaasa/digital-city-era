@@ -19,6 +19,7 @@ ALTER TABLE public.supplier_catalog_items
   ADD COLUMN IF NOT EXISTS brand TEXT,
   ADD COLUMN IF NOT EXISTS cost_price NUMERIC(14, 2),
   ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2),
+  ADD COLUMN IF NOT EXISTS tax_included BOOLEAN NOT NULL DEFAULT TRUE,
   ADD COLUMN IF NOT EXISTS stock_quantity INTEGER,
   ADD COLUMN IF NOT EXISTS minimum_stock INTEGER,
   -- [{ "min_quantity": 50, "unit_price": 4200 }, ...] bulk pricing shown to buyers

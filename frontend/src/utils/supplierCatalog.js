@@ -29,6 +29,7 @@ export const catalogItemToFormData = (item) => ({
   barcode: item.barcode || '',
   brand: item.brand || '',
   tax_rate: item.tax_rate != null ? String(item.tax_rate) : '18',
+  tax_included: item.tax_included === false ? 'false' : 'true',
   initial_stock: String(item.stock_quantity ?? 0),
   minimum_stock: String(item.minimum_stock ?? 10),
   images: item.image_url ? [item.image_url] : [],
@@ -43,8 +44,8 @@ export const catalogItemToFormData = (item) => ({
  * supermarkets read when ordering (OrderItemsSelector), not any store's stock.
  *
  * Core columns exist on every deployment; the extra product fields (SKU,
- * barcode, brand, cost, tax, stock, price tiers) need
- * ADD_SUPPLIER_CATALOG_FULL_PRODUCT_FIELDS.sql. If that hasn't been run yet the
+ * barcode, brand, cost, VAT mode, stock, price tiers) need the supplier catalog
+ * fields migrations. If those haven't been run yet the
  * item is still saved with the core fields, and `extrasSaved` is false so the
  * caller can say so instead of silently dropping data.
  */
@@ -83,6 +84,7 @@ export const saveSupplierCatalogItem = async ({ supplierUserId, editingId, itemI
     brand: form.brand?.trim() || null,
     cost_price: parseFloat(form.cost_price) || 0,
     tax_rate: parseFloat(form.tax_rate) || 0,
+    tax_included: form.tax_included === false || form.tax_included === 'false' ? false : true,
     stock_quantity: parseInt(form.initial_stock, 10) || 0,
     minimum_stock: parseInt(form.minimum_stock, 10) || 0,
     price_tiers: (priceTiers || []).filter((t) => Number(t.min_quantity) > 0 && Number(t.unit_price) > 0),
@@ -138,6 +140,7 @@ export const queueSupplierCatalogItem = async ({ supplierUserId, authUserId, edi
     brand: form.brand?.trim() || null,
     cost_price: parseFloat(form.cost_price) || 0,
     tax_rate: parseFloat(form.tax_rate) || 0,
+    tax_included: form.tax_included === false || form.tax_included === 'false' ? false : true,
     stock_quantity: parseInt(form.initial_stock, 10) || 0,
     minimum_stock: parseInt(form.minimum_stock, 10) || 0,
     price_tiers: (priceTiers || []).filter((tier) => Number(tier.min_quantity) > 0 && Number(tier.unit_price) > 0),

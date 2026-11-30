@@ -9,6 +9,7 @@ import {
   SUPPLIER_CATALOG_CATEGORIES as CATEGORIES,
   catalogItemToFormData
 } from '../utils/supplierCatalog';
+import { supplierCatalogTaxForPrice } from '../utils/supplierCatalogTax';
 import SupplierBatchManager from './SupplierBatchManager';
 import StablePricePanel from './StablePricePanel';
 import StableCoinStyles from '../styles/StableCoinStyles';
@@ -286,7 +287,7 @@ export function SupplierCatalogTab({ userId, cacheUserId = userId }) {
             <h2 className="text-lg font-bold">Products</h2>
           </div>
           <p className="text-sm text-gray-500 mt-0.5">
-            Add and manage the products you offer.
+            Add and manage products you offer. Set whether VAT is included in each listed price or added separately.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -422,9 +423,16 @@ export function SupplierCatalogTab({ userId, cacheUserId = userId }) {
           {items.map(item => {
             const offer = offers[item.id];
             const nearest = offer.first;
+            const listedPrice = Number(offer.onOffer ? offer.price : item.price_per_unit) || 0;
+            const vat = supplierCatalogTaxForPrice(listedPrice, item);
             const priceLabel = offer.onOffer
               ? `${fmtUGX(offer.price)}/${item.unit}`
               : (item.price_per_unit ? `${fmtUGX(item.price_per_unit)}/${item.unit}` : 'Negotiable');
+            const vatLabel = vat.taxRate > 0
+              ? vat.taxIncluded
+                ? `VAT ${vat.taxRate}% included${listedPrice > 0 ? ` · ${fmtUGX(vat.taxAmount)}/${item.unit}` : ''}`
+                : `VAT ${vat.taxRate}% added${listedPrice > 0 ? ` · ${fmtUGX(vat.taxAmount)}/${item.unit} · total ${fmtUGX(vat.totalPrice)}/${item.unit}` : ''}`
+              : 'No VAT';
             return (
               <details key={item.id} className="supplier-catalog-row">
                 <summary className="supplier-catalog-summary">
@@ -433,7 +441,7 @@ export function SupplierCatalogTab({ userId, cacheUserId = userId }) {
                     : <span className="supplier-catalog-summary-image supplier-catalog-summary-placeholder" aria-hidden="true">Item</span>}
                   <span className="supplier-catalog-summary-copy">
                     <span className="supplier-catalog-summary-name">{item.name}</span>
-                    <span className="supplier-catalog-summary-meta">{item.category || 'Uncategorized'} · {priceLabel}</span>
+                    <span className="supplier-catalog-summary-meta">{item.category || 'Uncategorized'} · {priceLabel} · {vatLabel}</span>
                   </span>
                   <span className={`supplier-catalog-availability ${item.is_available ? 'is-available' : 'is-hidden'}`}>
                     {item.is_available ? 'Available' : 'Hidden'}
@@ -454,6 +462,7 @@ export function SupplierCatalogTab({ userId, cacheUserId = userId }) {
                     <p className="supplier-catalog-detail-price">
                       {offer.onOffer && <span className="supplier-catalog-old-price">{fmtUGX(item.price_per_unit)}</span>}
                       {priceLabel}
+                      <span className="text-xs font-normal text-gray-500">{vatLabel}</span>
                     </p>
                   </div>
 

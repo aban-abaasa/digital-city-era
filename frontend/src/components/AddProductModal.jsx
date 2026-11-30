@@ -706,7 +706,7 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
           ? `✅ "${formData.name.trim()}" updated`
           : `✅ "${formData.name.trim()}" added to your catalog`);
         if (!offlinePendingSync && !extrasSaved) {
-          toast.info('Saved. SKU, cost, stock and bulk prices need ADD_SUPPLIER_CATALOG_FULL_PRODUCT_FIELDS.sql to be kept.', { autoClose: 8000 });
+          toast.info('Saved. VAT mode and other listing details need the supplier catalog fields migrations to be kept.', { autoClose: 8000 });
         }
         if (onProductAdded) onProductAdded({ id, name: formData.name.trim(), offlinePendingSync });
         resetForm();
@@ -1686,7 +1686,11 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
                     )}
                     {errors.selling_price && <p className="text-red-500 text-xs mt-1">{errors.selling_price}</p>}
                     <p className="text-xs text-green-700 mt-1">
-                      {sellingPriceTaxIncluded ? 'Tax within this price' : 'Tax added at checkout'} ({formData.tax_rate || 0}%): UGX {(sellingPriceTaxIncluded ? includedTax : sellingPrice * taxRate / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                      {isSupplierMode
+                        ? sellingPriceTaxIncluded ? 'VAT within your listed price' : 'VAT added for the buyer'
+                        : sellingPriceTaxIncluded ? 'Tax within this price' : 'Tax added at checkout'}
+                      ({formData.tax_rate || 0}%): UGX {(sellingPriceTaxIncluded ? includedTax : sellingPrice * taxRate / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                      {isSupplierMode && !sellingPriceTaxIncluded && ` · Buyer total: UGX ${(sellingPrice + sellingPrice * taxRate / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}`}
                     </p>
                   </div>
 
@@ -1731,21 +1735,27 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
-                  {!isSupplierMode && <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="product-tax-mode">Selling price tax mode</label>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="product-tax-mode">
+                      {isSupplierMode ? 'Supply price VAT mode' : 'Selling price tax mode'}
+                    </label>
                     <select
                       id="product-tax-mode"
                       name="tax_included"
-                      value={formData.tax_included == null ? '' : String(formData.tax_included)}
+                      value={formData.tax_included == null ? (isSupplierMode ? 'true' : '') : String(formData.tax_included)}
                       onChange={handleChange}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                     >
-                      <option value="">Use store default ({storeTaxIncluded ? 'tax included' : 'tax added'})</option>
-                      <option value="true">Tax included in this product price</option>
-                      <option value="false">Add tax to this product price</option>
+                      {!isSupplierMode && <option value="">Use store default ({storeTaxIncluded ? 'tax included' : 'tax added'})</option>}
+                      <option value="true">{isSupplierMode ? 'VAT included in listed price (default)' : 'Tax included in this product price'}</option>
+                      <option value="false">{isSupplierMode ? 'Add VAT to the listed price' : 'Add tax to this product price'}</option>
                     </select>
-                    <p className="mt-1 text-xs text-gray-500">Choose a product-specific rule, or inherit the general setting from Store Settings.</p>
-                  </div>}
+                    <p className="mt-1 text-xs text-gray-500">
+                      {isSupplierMode
+                        ? 'Buyers see whether your listed price already includes VAT or whether VAT is added.'
+                        : 'Choose a product-specific rule, or inherit the general setting from Store Settings.'}
+                    </p>
+                  </div>
                 </div>
 
                 {/* Profit & Markup Display */}
