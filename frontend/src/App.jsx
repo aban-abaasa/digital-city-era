@@ -12,15 +12,30 @@ import ChatWidget from '@/components/ChatWidget';
 import CountryGate from '@/components/CountryGate';
 import ScrollToTop from '@/components/ScrollToTop';
 import HiddenDecoyLinks from '@/components/security/HiddenDecoyLinks';
-import { getCachedIdentity, isInstalledApp } from '@/services/posOfflineCache';
+import { getCachedAuthUserId, getCachedIdentity, isInstalledApp } from '@/services/posOfflineCache';
 
-// The installed till app opens straight into the till for a signed-in cashier
-// (the remembered sign-in survives the PC being switched off), instead of the
-// public landing page. The route guard still verifies the session, or falls
-// back to the remembered role when there's no connection. A normal browser
-// tab keeps showing the landing page.
-const opensStraightToTill = () =>
-  isInstalledApp() && ['cashier', 'employee'].includes(getCachedIdentity()?.role);
+// Reopen an installed app in the last verified user's workspace instead of
+// briefly showing the public landing page or login screen. The cached role is
+// only used for routing; the portal guard still controls access.
+const INSTALLED_START_ROUTES = {
+  admin: '/admin-portal',
+  manager: '/manager-portal',
+  cashier: '/cashier-portal',
+  employee: '/employee-portal',
+  supplier: '/supplier-portal',
+  customer: '/customer-dashboard',
+};
+
+const getSavedWorkspaceStartRoute = () => {
+  // Regular online browser visits keep the public landing page. If this
+  // device is offline, a previously signed-in browser tab can also reopen the
+  // cached workspace directly, whether or not it was installed as a PWA.
+  if (navigator.onLine && !isInstalledApp()) return null;
+  const identity = getCachedIdentity();
+  const storedUserId = getCachedAuthUserId();
+  if (!identity?.userId || (storedUserId && storedUserId !== identity.userId)) return null;
+  return INSTALLED_START_ROUTES[identity.role] || null;
+};
 
 const getLocalLandingRoute = () => {
   const session = getLocalStaffSession();
@@ -225,6 +240,7 @@ function App() {
   }, [window.location.search, window.location.hash, window.location.pathname]);
 
   const isAdmin = checkAdminAccess();
+  const savedWorkspaceStartRoute = getSavedWorkspaceStartRoute();
 
   // Check for OAuth callback tokens in URL hash
   const hasOAuthToken = window.location.hash.includes('access_token=');
@@ -253,8 +269,8 @@ function App() {
                     ? <Navigate to="/auth/callback" replace />
                     : window.location.hash === '#admin' || window.location.hash === '#/admin' 
                       ? <Navigate to="/admin-login" replace /> 
-                      : opensStraightToTill()
-                        ? <Navigate to="/cashier-portal" replace />
+                      : savedWorkspaceStartRoute
+                        ? <Navigate to={savedWorkspaceStartRoute} replace />
                         : <SupermartkeraLanding />
                 } 
               />

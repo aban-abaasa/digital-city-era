@@ -1,7 +1,7 @@
 import React, { cloneElement, useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { supabase } from '../services/supabase';
-import { getCachedIdentity, isNetworkFailure } from '../services/posOfflineCache';
+import { getCachedAuthUserId, getCachedIdentity, isNetworkFailure } from '../services/posOfflineCache';
 
 const AdminProtectedRoute = ({ children }) => {
   const location = useLocation();
@@ -15,9 +15,11 @@ const AdminProtectedRoute = ({ children }) => {
 
   const checkAuth = async () => {
     const cachedIdentity = getCachedIdentity();
+    const storedUserId = getCachedAuthUserId();
     const hasCachedAdmin = cachedIdentity?.role === 'admin' && Boolean(cachedIdentity.userId);
     const allowCachedAdmin = (sessionUserId = null) => {
-      if (!hasCachedAdmin || (sessionUserId && sessionUserId !== cachedIdentity.userId)) return false;
+      const currentUserId = sessionUserId || storedUserId;
+      if (!hasCachedAdmin || (currentUserId && currentUserId !== cachedIdentity.userId)) return false;
       setAuthenticatedUser({
         id: cachedIdentity.userId,
         email: cachedIdentity.email || '',
@@ -29,8 +31,20 @@ const AdminProtectedRoute = ({ children }) => {
       return true;
     };
 
+    // The cached admin identity is written only after a successful online
+    // verification and cleared on sign-out. Use it immediately while offline
+    // rather than waiting for Supabase to attempt a token refresh.
+    if (!navigator.onLine && allowCachedAdmin()) {
+      setLoading(false);
+      return;
+    }
+
     try {
-      const { data: { session }, error } = await supabase.auth.getSession();
+      const sessionCheck = supabase.auth.getSession();
+      const sessionTimeout = new Promise((_, reject) => {
+        window.setTimeout(() => reject(new Error('Authentication check timed out')), 1200);
+      });
+      const { data: { session }, error } = await Promise.race([sessionCheck, sessionTimeout]);
       const backendUnreachable = !navigator.onLine || isNetworkFailure(error);
 
       if (session?.user && !error) {

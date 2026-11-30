@@ -149,6 +149,19 @@ export function getCachedIdentity() {
   }
 }
 
+// Supabase is configured with this persistent storage key in supabase.js.
+// Reading the user ID synchronously lets offline routing avoid a network
+// refresh without accidentally reusing another account's remembered role.
+export function getCachedAuthUserId() {
+  try {
+    const raw = localStorage.getItem('supabase.auth.token');
+    const session = raw ? JSON.parse(raw) : null;
+    return session?.user?.id || session?.currentSession?.user?.id || null;
+  } catch {
+    return null;
+  }
+}
+
 export function saveCachedIdentity(partial) {
   try {
     const existing = getCachedIdentity() || {};

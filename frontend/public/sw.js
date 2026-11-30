@@ -1,4 +1,4 @@
-const CACHE_NAME = 'supermartkera-v7';
+const CACHE_NAME = 'supermartkera-v9';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -10,9 +10,8 @@ const APP_SHELL = [
   '/icons/supermarketera-512.png'
 ];
 
-// How long a same-origin request may wait on the network before falling back
-// to the saved copy. A till on a dead uplink is often "online" as far as the
-// browser knows, so without this every page load hangs until the OS gives up.
+// How long a non-navigation same-origin request may wait before using its
+// saved copy. Navigations serve the saved app shell immediately below.
 const NETWORK_TIMEOUT_MS = 5000;
 
 function unavailableResponse(request) {
@@ -126,10 +125,62 @@ async function networkFirst(request) {
   }
 }
 
+async function refreshCachedRequest(request) {
+  if (!self.navigator.onLine) return;
+  const cache = await caches.open(CACHE_NAME);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
+  try {
+    const response = await fetch(request, { cache: 'no-store', signal: controller.signal });
+    if (response.ok) await cache.put(request, response);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
   // The Era API and its developer page always go straight to the network: never cached, never answered with the app shell.
   if (/^\/(api\/v1(\/|$)|developers(\/|$))/.test(new URL(event.request.url).pathname)) return;
+
+  if (event.request.mode === 'navigate') {
+    // Opening the installed app should not sit through the network timeout.
+    // Return the saved shell immediately, while refreshing this route in the
+    // background when a connection is available for the next launch.
+    event.waitUntil(refreshCachedRequest(event.request).catch(() => undefined));
+
+    event.respondWith((async () => {
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(event.request)
+          || await cache.match('/index.html')
+          || await cache.match('/');
+        if (cached) return cached;
+      } catch {
+        // Fall through to the network if Cache Storage is unavailable.
+      }
+      return networkFirst(event.request);
+    })());
+    return;
+  }
+
+  // runtime-config.js is a parser-blocking script in index.html. Serve its
+  // saved copy first as well, or an offline PWA can still wait on the network
+  // before React gets a chance to render.
+  if (new URL(event.request.url).pathname === '/runtime-config.js') {
+    event.waitUntil(refreshCachedRequest(event.request).catch(() => undefined));
+    event.respondWith((async () => {
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+      } catch {
+        // Try the network below if Cache Storage is unavailable.
+      }
+      return networkFirst(event.request);
+    })());
+    return;
+  }
 
   // Build output is content-hashed (/assets/name-HASH.js), so a saved copy is
   // always the right one — serve it instantly, no network wait, and fetch only

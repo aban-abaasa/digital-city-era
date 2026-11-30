@@ -3,7 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { supabase } from '../services/supabase';
 import { supabaseConfig } from '../services/supabase';
 import { getLocalStaffSession } from '../services/localBusinessStaffService';
-import { getCachedIdentity, saveCachedIdentity, clearCachedIdentity, isNetworkFailure } from '../services/posOfflineCache';
+import { getCachedAuthUserId, getCachedIdentity, saveCachedIdentity, clearCachedIdentity, isNetworkFailure } from '../services/posOfflineCache';
 
 // An explicit sign-out (or a session supabase-js itself gave up on) must also
 // forget the remembered role below, or the next offline visit would let a
@@ -42,6 +42,14 @@ const REDIRECT_LOOP_KEY = 'role_protected_redirect_guard';
 const REDIRECT_LOOP_WINDOW_MS = 8000;
 const REDIRECT_LOOP_MAX = 4;
 
+const withTimeout = (request, timeoutMs, message) => new Promise((resolve, reject) => {
+  const timeout = window.setTimeout(() => reject(new Error(message)), timeoutMs);
+  Promise.resolve().then(request).then(
+    (value) => { window.clearTimeout(timeout); resolve(value); },
+    (error) => { window.clearTimeout(timeout); reject(error); }
+  );
+});
+
 const tooManyRecentRedirects = () => {
   try {
     const raw = sessionStorage.getItem(REDIRECT_LOOP_KEY);
@@ -79,6 +87,8 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
 
   useEffect(() => {
     let active = true;
+    let cachedIdentity = null;
+    let cachedIdentityMatchesSession = false;
 
     const checkAccess = async () => {
       try {
@@ -88,7 +98,25 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
           return;
         }
 
-        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        cachedIdentity = getCachedIdentity();
+        const storedUserId = getCachedAuthUserId();
+        cachedIdentityMatchesSession = Boolean(
+          cachedIdentity?.userId && (!storedUserId || storedUserId === cachedIdentity.userId)
+        );
+        // The role was verified online and saved on this device. When the
+        // device reports offline, use it immediately so Supabase token refresh
+        // cannot hold the offline workspace behind a spinner.
+        if (!navigator.onLine && cachedIdentityMatchesSession && cachedIdentity.role) {
+          if (!active) return;
+          finishWithDecision(true, cachedIdentity.role);
+          return;
+        }
+
+        const { data: { session }, error: sessionError } = await withTimeout(
+          () => supabase.auth.getSession(),
+          1200,
+          'Authentication check timed out'
+        );
         console.log('[ROLE-GUARD] path=', location.pathname, 'session user=', session?.user?.email || null, 'sessionError=', sessionError || null);
 
         // No connection (or backend unreachable) is not the same as signed
@@ -97,12 +125,11 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         // fall back to the role verified last time we were online — same
         // trust as the session already sitting in localStorage, and every
         // real write is still checked server-side by RLS.
-        const cachedIdentity = getCachedIdentity();
         const backendUnreachable = !navigator.onLine || isNetworkFailure(sessionError);
 
         if (!session?.user) {
           if (!active) return;
-          if (backendUnreachable && cachedIdentity?.role) {
+          if (backendUnreachable && cachedIdentityMatchesSession && cachedIdentity.role) {
             finishWithDecision(true, cachedIdentity.role);
             return;
           }
@@ -121,11 +148,15 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         // time link to auth either via auth_id (older trigger) or by using
         // auth.users.id as users.id directly (newer trigger), so match
         // either rather than assuming one convention.
-        let { data: userRow, error: userError } = await supabase
-          .from('users')
-          .select('id, email, full_name, role, is_active')
-          .or(`auth_id.eq.${session.user.id},id.eq.${session.user.id}`)
-          .maybeSingle();
+        let { data: userRow, error: userError } = await withTimeout(
+          () => supabase
+            .from('users')
+            .select('id, email, full_name, role, is_active')
+            .or(`auth_id.eq.${session.user.id},id.eq.${session.user.id}`)
+            .maybeSingle(),
+          1800,
+          'User role lookup timed out'
+        );
 
         // If user doesn't exist in users table, create them automatically
         if (!userRow && !userError) {
@@ -188,7 +219,12 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         finishWithDecision(true, role, supplierTeamMember);
       } catch (error) {
         console.error('Role access check failed:', error);
-        if (active) finishWithDecision(false, null);
+        const cachedIdentity = getCachedIdentity();
+        if (active && isNetworkFailure(error) && cachedIdentityMatchesSession && cachedIdentity.role) {
+          finishWithDecision(true, cachedIdentity.role);
+        } else if (active) {
+          finishWithDecision(false, null);
+        }
       }
     };
 
