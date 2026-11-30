@@ -20,6 +20,7 @@ export const supabaseConfig = Object.freeze({
   localServerEdition: runtimeConfig.localServerEdition === 'lite' ? 'lite' : 'full',
   businessType: runtimeConfig.businessType || null,
   businessId: runtimeConfig.businessId || null,
+  supplierCompanyId: runtimeConfig.supplierCompanyId || null,
   publicWebsiteUrl: runtimeConfig.publicWebsiteUrl || null,
   receiptIncludeQr: runtimeConfig.receiptIncludeQr === true,
 });

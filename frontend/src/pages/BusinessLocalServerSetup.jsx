@@ -36,21 +36,40 @@ const BusinessLocalServerSetup = () => {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const [businesses, setBusinesses] = useState([]);
+  const [setupType, setSetupType] = useState('store');
   const [selectedKey, setSelectedKey] = useState('');
+  const [selectedSupplierKey, setSelectedSupplierKey] = useState('');
   const [nodes, setNodes] = useState([]);
-  const [pairing, setPairing] = useState(null);
+  const [pairings, setPairings] = useState([]);
   const [loadingBusinesses, setLoadingBusinesses] = useState(true);
   const [protocolReady, setProtocolReady] = useState(false);
+  const [supplierInventoryReady, setSupplierInventoryReady] = useState(false);
   const [checkingProtocol, setCheckingProtocol] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [now, setNow] = useState(() => Date.now());
 
-  const selectedBusiness = useMemo(
-    () => businesses.find((business) => business.key === selectedKey),
-    [businesses, selectedKey]
+  const storeBusinesses = useMemo(
+    () => businesses.filter((business) => ['supermarket', 'business_profile'].includes(business.type)),
+    [businesses]
   );
+  const supplierBusinesses = useMemo(
+    () => businesses.filter((business) => business.type === 'supplier_company'),
+    [businesses]
+  );
+  const pairableStoreBusinesses = setupType === 'both'
+    ? storeBusinesses.filter((business) => business.type === 'supermarket')
+    : storeBusinesses;
+  const selectedStore = useMemo(() => pairableStoreBusinesses.find((business) => business.key === selectedKey), [pairableStoreBusinesses, selectedKey]);
+  const selectedSupplier = useMemo(() => supplierBusinesses.find((business) => business.key === selectedSupplierKey), [supplierBusinesses, selectedSupplierKey]);
+  const pairingTargets = setupType === 'supplier'
+    ? [selectedSupplier].filter(Boolean)
+    : setupType === 'both'
+      ? [selectedStore, selectedSupplier].filter(Boolean)
+      : [selectedStore].filter(Boolean);
+  const supplierPairingReady = setupType === 'store' || supplierInventoryReady;
+  const selectedPairingReady = protocolReady && supplierPairingReady;
   const requestedReturnTo = searchParams.get('returnTo');
   const returnTo = requestedReturnTo?.startsWith('/') && !requestedReturnTo.startsWith('//')
     ? requestedReturnTo
@@ -91,6 +110,7 @@ const BusinessLocalServerSetup = () => {
           && Number(protocol?.cashSalesSyncVersion) >= 1
           && Number(protocol?.productEditingSyncVersion) >= 1
         );
+        setSupplierInventoryReady(Number(protocol?.supplierInventorySyncVersion) >= 1);
       } catch (requestError) {
         if (cancelled) return;
         const details = String(requestError?.message || '');
@@ -103,9 +123,12 @@ const BusinessLocalServerSetup = () => {
       if (cancelled) return;
 
       setBusinesses(ownedBusinesses);
-      // Only a supermarket's products and stock are copied to a server, so offer that entry first.
-      const preferred = ownedBusinesses.find((business) => business.type === 'supermarket') || ownedBusinesses[0];
-      setSelectedKey((current) => current || preferred?.key || '');
+      const preferredStore = ownedBusinesses.find((business) => business.type === 'supermarket')
+        || ownedBusinesses.find((business) => business.type === 'business_profile');
+      const preferredSupplier = ownedBusinesses.find((business) => business.type === 'supplier_company');
+      setSelectedKey((current) => current || preferredStore?.key || '');
+      setSelectedSupplierKey((current) => current || preferredSupplier?.key || '');
+      if (!preferredStore && preferredSupplier) setSetupType('supplier');
       setLoadingBusinesses(false);
       setCheckingProtocol(false);
     };
@@ -114,35 +137,38 @@ const BusinessLocalServerSetup = () => {
     return () => { cancelled = true; };
   }, [user?.id]);
 
-  const refreshNodes = async (business = selectedBusiness) => {
-    if (!business) {
+  const refreshNodes = async (businessesToLoad = pairingTargets) => {
+    if (!businessesToLoad.length) {
       setNodes([]);
       return;
     }
     try {
-      const result = await businessLocalServerService.listNodes({
-        businessType: business.type,
-        businessId: business.id,
-      });
-      setNodes(result);
+      const scopedNodes = await Promise.all(businessesToLoad.map(async (business) => {
+        const result = await businessLocalServerService.listNodes({
+          businessType: business.type,
+          businessId: business.id,
+        });
+        return result.map((node) => ({ ...node, businessName: business.name, businessType: business.type }));
+      }));
+      setNodes(scopedNodes.flat());
     } catch (requestError) {
       setError(requestError.message || 'Could not load local servers.');
     }
   };
 
   useEffect(() => {
-    setPairing(null);
+    setPairings([]);
     setNotice('');
     refreshNodes();
-  }, [selectedKey]);
+  }, [selectedKey, selectedSupplierKey, setupType]);
 
   // Tick once a second only while a pairing code is on screen
   useEffect(() => {
-    if (!pairing) return undefined;
+    if (!pairings.length) return undefined;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [pairing]);
+  }, [pairings]);
 
   // Confirmations fade by themselves; errors stay until dismissed
   useEffect(() => {
@@ -152,17 +178,24 @@ const BusinessLocalServerSetup = () => {
   }, [notice, error]);
 
   const createPairing = async () => {
-    if (!selectedBusiness) return;
+    if (!pairingTargets.length || pairingTargets.length !== (setupType === 'both' ? 2 : 1) || !selectedPairingReady) return;
     setWorking(true);
     setError('');
     setNotice('');
+    setPairings([]);
     try {
-      const result = await businessLocalServerService.createPairing({
-        businessType: selectedBusiness.type,
-        businessId: selectedBusiness.id,
-      });
-      setPairing(result);
-      setNotice('Pairing code created. It can be used once and expires in 10 minutes.');
+      const created = [];
+      for (const business of pairingTargets) {
+        const result = await businessLocalServerService.createPairing({
+          businessType: business.type,
+          businessId: business.id,
+        });
+        created.push({ ...result, businessType: business.type, businessName: business.name });
+        setPairings([...created]);
+      }
+      setNotice(created.length > 1
+        ? 'Both pairing codes are ready. Paste Store first and Supplier second in the installer.'
+        : 'Pairing code created. It can be used once and expires in 10 minutes.');
     } catch (requestError) {
       const details = String(requestError?.message || '');
       const setupUnavailable = /business_local|businesslocal|schema cache|does not exist|function .* not found/i.test(details);
@@ -209,6 +242,7 @@ const BusinessLocalServerSetup = () => {
 
   if (supabaseConfig.localBusinessServer) {
     const localStaffSession = getLocalStaffSession();
+    const localSupplierServer = supabaseConfig.businessType === 'supplier_company';
     return (
       <main className="bls-page">
         <div className="bls">
@@ -221,7 +255,11 @@ const BusinessLocalServerSetup = () => {
               </div>
             </div>
             <div className="bls-body">
-              <p>This local server can add and edit products from this store’s own catalog, record stock changes, and complete cash sales on its local database. Sales reduce stock, print named receipts, remain in transaction history after shutdown, and sync to the cloud when internet returns. It does not search other stores’ product names. The server’s selected access mode determines whether only this computer or other trusted LAN devices can connect. Digital City Era enables cloud sync once for the platform; contact support if it is unavailable. You do not need to run SQL. Other app workflows remain online-only.</p>
+              <p>{localSupplierServer
+                ? 'This local server keeps a read-only snapshot of your supplier company’s approved store stock and sales view. The sync agent refreshes it when internet returns; each store’s sharing settings still apply. Other supplier workflows remain online-only.'
+                : supabaseConfig.supplierCompanyId
+                  ? 'This local server supports the paired store catalog and cash sales, plus a read-only snapshot of the supplier company’s approved store stock and sales view. Supplier inventory refreshes when internet returns; each store’s sharing settings still apply.'
+                  : 'This local server can add and edit products from this store’s own catalog, record stock changes, and complete cash sales on its local database. Sales reduce stock, print named receipts, remain in transaction history after shutdown, and sync to the cloud when internet returns. It does not search other stores’ product names. The server’s selected access mode determines whether only this computer or other trusted LAN devices can connect. Digital City Era enables cloud sync once for the platform; contact support if it is unavailable. You do not need to run SQL. Other app workflows remain online-only.'}</p>
               <div>
                 {localStaffSession ? (
                   <Link to={['owner', 'admin'].includes(localStaffSession.user.localRole) ? '/local-staff' : '/cashier-portal'} className="bls-btn">
@@ -238,9 +276,10 @@ const BusinessLocalServerSetup = () => {
     );
   }
 
-  const expiresAt = pairing?.expiresAt ? new Date(pairing.expiresAt).getTime() : 0;
+  const pairingExpiries = pairings.map((pairing) => new Date(pairing.expiresAt).getTime()).filter(Number.isFinite);
+  const expiresAt = pairingExpiries.length ? Math.min(...pairingExpiries) : 0;
   const remaining = expiresAt ? expiresAt - now : 0;
-  const expired = Boolean(pairing) && expiresAt > 0 && remaining <= 0;
+  const expired = pairings.length > 0 && expiresAt > 0 && remaining <= 0;
 
   return (
     <main className="bls-page">
@@ -251,13 +290,15 @@ const BusinessLocalServerSetup = () => {
           <p className="bls-eyebrow">Optional business feature</p>
           <h1>Offline server</h1>
           <p className="bls-lead">Run an optional local server on one Windows, macOS, or Linux Docker computer. Local-only access is the default; choose optional LAN access if other devices need to connect. Supported queued changes sync to the cloud when internet returns.</p>
-          <span className={`bls-pill ${checkingProtocol ? 'is-wait' : protocolReady ? 'is-ready' : 'is-wait'}`} role="status">
+          <span className={`bls-pill ${checkingProtocol ? 'is-wait' : selectedPairingReady ? 'is-ready' : 'is-wait'}`} role="status">
             <i />
             {checkingProtocol
               ? 'Checking whether offline setup is available…'
-              : protocolReady
-                ? 'Offline setup is ready for this business'
-                : 'Cloud sync setup is incomplete'}
+              : selectedPairingReady
+                ? 'Offline setup is ready for this selection'
+                : setupType !== 'store' && protocolReady
+                  ? 'Supplier inventory sync setup is incomplete'
+                  : 'Cloud sync setup is incomplete'}
           </span>
         </header>
 
@@ -308,11 +349,11 @@ const BusinessLocalServerSetup = () => {
           <div className="bls-card-head">
             <div>
               <h2>2 · Connect your server</h2>
-              <p>The installer asks for these three values. Copy and paste them <strong>one at a time</strong>.</p>
+              <p>The installer asks for the Cloud URL, public key, and pairing code or codes.</p>
             </div>
           </div>
           <div className="bls-body">
-            {!user && <p className="bls-empty">Sign in with the business owner account to manage local servers.</p>}
+            {!user && <p className="bls-empty">Sign in with the owner account for the store or supplier company you want to pair.</p>}
 
             <div className="bls-copyrows">
               <div className="bls-copyrow">
@@ -333,56 +374,91 @@ const BusinessLocalServerSetup = () => {
             <p className="bls-sub">These are public client settings. The installer never asks for the cloud service-role key.</p>
 
             <div>
-              <p className="bls-eyebrow" style={{ marginBottom: 6 }}>Business</p>
+              <p className="bls-eyebrow" style={{ marginBottom: 6 }}>Server setup</p>
+              <label className="bls-field" style={{ display: 'block' }}>
+                <span>What should this server support?</span>
+                <select value={setupType} onChange={(event) => {
+                  const nextType = event.target.value;
+                  setSetupType(nextType);
+                  setPairings([]);
+                  if (nextType === 'both' && selectedStore?.type !== 'supermarket') {
+                    setSelectedKey(storeBusinesses.find((business) => business.type === 'supermarket')?.key || '');
+                  }
+                }} className="bls-select" aria-label="Server setup type">
+                  <option value="store">Store</option>
+                  <option value="supplier">Supplier</option>
+                  <option value="both">Both</option>
+                </select>
+              </label>
               {loadingBusinesses ? (
                 <p className="bls-sub">Loading your businesses…</p>
-              ) : businesses.length ? (
-                <select
-                  value={selectedKey}
-                  onChange={(event) => setSelectedKey(event.target.value)}
-                  className="bls-select"
-                  aria-label="Business to set up"
-                >
-                  {businesses.map((business) => (
-                    <option value={business.key} key={business.key}>
-                      {business.name} · {business.type === 'supermarket' ? 'supermarket (products, stock and chat)' : 'business profile (chat only)'}
-                    </option>
-                  ))}
-                </select>
               ) : (
-                <p className="bls-empty">No businesses were found for this account. Sign in as the owner, or ask the owner to open this setup page.</p>
+                <>
+                  {(setupType === 'store' || setupType === 'both') && (
+                    <label className="bls-field" style={{ display: 'block', marginTop: 12 }}>
+                      <span>Store</span>
+                      {pairableStoreBusinesses.length ? (
+                        <select value={selectedKey} onChange={(event) => setSelectedKey(event.target.value)} className="bls-select" aria-label="Store to pair">
+                          {pairableStoreBusinesses.map((business) => <option value={business.key} key={business.key}>{business.name} · {business.type === 'supermarket' ? 'store catalog, stock and sales' : 'business profile chat'}</option>)}
+                        </select>
+                      ) : <span className="bls-empty">{setupType === 'both' ? 'Both needs a supermarket and supplier company owned by this account.' : 'No store or business profile is owned by this account.'}</span>}
+                    </label>
+                  )}
+                  {(setupType === 'supplier' || setupType === 'both') && (
+                    <label className="bls-field" style={{ display: 'block', marginTop: 12 }}>
+                      <span>Supplier company</span>
+                      {supplierBusinesses.length ? (
+                        <select value={selectedSupplierKey} onChange={(event) => setSelectedSupplierKey(event.target.value)} className="bls-select" aria-label="Supplier company to pair">
+                          {supplierBusinesses.map((business) => <option value={business.key} key={business.key}>{business.name} · approved store inventory</option>)}
+                        </select>
+                      ) : <span className="bls-empty">No supplier company is owned by this account.</span>}
+                    </label>
+                  )}
+                  {!businesses.length && <p className="bls-empty">No businesses were found for this account. Sign in as the owner, or ask the owner to open this setup page.</p>}
+                </>
               )}
             </div>
 
-            {selectedBusiness?.type === 'business_profile' && (
+            {selectedStore?.type === 'business_profile' && setupType !== 'supplier' && (
               <p className="bls-note">
                 <strong>Choose the supermarket entry if you have one.</strong> A server only receives products and stock — and only lets the owner change inventory — when it is paired to a <em>supermarket</em>. A server paired to a business profile carries team chat only, and the pairing cannot be switched later without reinstalling the server.
               </p>
+            )}
+
+            {setupType !== 'store' && !supplierInventoryReady && protocolReady && (
+              <p className="bls-note">Supplier inventory sync is not enabled in the cloud project yet. The supplier pairing code will stay unavailable until platform setup is complete.</p>
             )}
 
             <div>
               <button
                 type="button"
                 onClick={createPairing}
-                disabled={!selectedBusiness || working}
+                disabled={pairingTargets.length !== (setupType === 'both' ? 2 : 1) || !selectedPairingReady || working}
                 className="bls-btn"
               >
-                <FiShield /> {working ? 'Working…' : 'Create one-time pairing code'}
+                <FiShield /> {working ? 'Working…' : setupType === 'both' ? 'Create Store + Supplier codes' : 'Create one-time pairing code'}
               </button>
-              <p className="bls-sub" style={{ marginTop: 8 }}>Create it only when the installer asks for it — it works once and lasts 10 minutes.</p>
+              <p className="bls-sub" style={{ marginTop: 8 }}>{setupType === 'both'
+                ? 'Both pairing codes belong to this installation. In the installer, enter the Store code first and the Supplier code second, separated by a comma. Each works once and lasts 10 minutes.'
+                : 'Create it only when the installer asks for it — it works once and lasts 10 minutes.'}</p>
             </div>
 
-            {pairing && (
+            {pairings.length > 0 && (
               <div className="bls-code">
-                <p className="bls-eyebrow">One-time pairing code</p>
-                <p className="bls-code-value">{pairing.pairingToken}</p>
+                <p className="bls-eyebrow">{pairings.length > 1 ? 'One-time pairing codes' : 'One-time pairing code'}</p>
+                {pairings.map((pairing) => (
+                  <div key={`${pairing.businessType}:${pairing.businessName}`}>
+                    <p className="bls-sub">{pairing.businessType === 'supplier_company' ? 'Supplier' : 'Store'} · {pairing.businessName}</p>
+                    <p className="bls-code-value">{pairing.pairingToken}</p>
+                  </div>
+                ))}
                 {expiresAt > 0 && (
                   <p className={`bls-code-time${expired ? ' is-late' : ''}`}>
                     {expired ? 'Expired — create a new code' : `Expires in ${formatRemaining(remaining)}`}
                   </p>
                 )}
                 <div className="bls-code-actions">
-                  <button type="button" className="bls-btn is-small" disabled={expired} onClick={() => copyValue(pairing.pairingToken, 'Pairing code')}><FiCopy /> Copy code</button>
+                  <button type="button" className="bls-btn is-small" disabled={expired} onClick={() => copyValue(pairings.map((pairing) => pairing.pairingToken).join(','), pairings.length > 1 ? 'Both pairing codes' : 'Pairing code')}><FiCopy /> {pairings.length > 1 ? 'Copy both codes' : 'Copy code'}</button>
                 </div>
               </div>
             )}
@@ -395,7 +471,7 @@ const BusinessLocalServerSetup = () => {
               <h2>Registered local servers</h2>
               <p>Revoke a lost or retired host immediately.</p>
             </div>
-            <button type="button" className="bls-btn is-ghost is-small" onClick={() => refreshNodes()} disabled={!selectedBusiness || working} aria-label="Refresh local servers">
+            <button type="button" className="bls-btn is-ghost is-small" onClick={() => refreshNodes()} disabled={!pairingTargets.length || working} aria-label="Refresh local servers">
               <FiRefreshCw /> Refresh
             </button>
           </div>
@@ -406,7 +482,7 @@ const BusinessLocalServerSetup = () => {
                   <li key={node.nodeId}>
                     <div>
                       <b><FiServer style={{ verticalAlign: '-2px', marginRight: 6 }} />{node.nodeName}</b>
-                      <small>Added {new Date(node.createdAt).toLocaleDateString()} · {node.revokedAt ? 'Revoked' : node.lastSeenAt ? `Last connected ${new Date(node.lastSeenAt).toLocaleString()}` : 'Never connected'}</small>
+                      <small>{node.businessName} · Added {new Date(node.createdAt).toLocaleDateString()} · {node.revokedAt ? 'Revoked' : node.lastSeenAt ? `Last connected ${new Date(node.lastSeenAt).toLocaleString()}` : 'Never connected'}</small>
                     </div>
                     {!node.revokedAt && (
                       <button type="button" className="bls-btn is-bad" onClick={() => revokeNode(node.nodeId)} disabled={working}>

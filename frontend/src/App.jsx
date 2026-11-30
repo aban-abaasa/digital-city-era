@@ -88,6 +88,7 @@ import LocalStaffLogin from '@/pages/LocalStaffLogin';
 import LocalBusinessStaffPage from '@/pages/LocalBusinessStaffPage';
 import LocalHome from '@/pages/LocalHome';
 import LocalInventory from '@/pages/LocalInventory';
+import LocalSupplierInventory from '@/pages/LocalSupplierInventory';
 import { supabaseConfig } from '@/services/supabase';
 import { getLocalStaffSession } from '@/services/localBusinessStaffService';
 
@@ -101,15 +102,33 @@ const LITE_LOCAL_ROUTES = new Set([
   '/local-inventory',
   '/local-staff',
   '/business-local-server',
+  '/supplier-local-inventory',
   '/cashier-portal',
   '/cashier',
 ]);
 
-const LiteLocalRouteGate = ({ children }) => {
+const LocalBusinessRouteGate = ({ children }) => {
   const location = useLocation();
-  if (!supabaseConfig.localBusinessServer || supabaseConfig.localServerEdition !== 'lite') return children;
+  if (!supabaseConfig.localBusinessServer) return children;
 
   const pathname = location.pathname.replace(/\/+$/, '') || '/';
+  if (supabaseConfig.supplierCompanyId && ['/supplier', '/supplier-portal'].includes(pathname)) {
+    return <Navigate to="/supplier-local-inventory" replace />;
+  }
+  if (supabaseConfig.businessType === 'supplier_company') {
+    const supplierRoutes = new Set([
+      '/',
+      '/local-staff-login',
+      '/local-home',
+      '/business-local-server',
+      '/local-staff',
+      '/supplier-local-inventory',
+    ]);
+    if (supplierRoutes.has(pathname)) return children;
+    const session = getLocalStaffSession();
+    return <Navigate to={session?.user ? '/local-home' : '/local-staff-login'} replace />;
+  }
+  if (supabaseConfig.localServerEdition !== 'lite') return children;
   if (LITE_LOCAL_ROUTES.has(pathname)) return children;
 
   const session = getLocalStaffSession();
@@ -256,7 +275,7 @@ function App() {
               <ScrollToTop />
               <CountryGate>
               <Suspense fallback={<PortalPageFallback />}>
-              <LiteLocalRouteGate>
+              <LocalBusinessRouteGate>
               <Routes>
               {/* Main landing with portal selection - but check for OAuth callback first */}
               <Route 
@@ -410,6 +429,7 @@ function App() {
               <Route path="/local-staff-login" element={<LocalStaffLogin />} />
               <Route path="/local-home" element={<LocalHome />} />
               <Route path="/local-inventory" element={<LocalInventory />} />
+              <Route path="/supplier-local-inventory" element={<RoleProtectedRoute exactRoles={['supplier']}><LocalSupplierInventory /></RoleProtectedRoute>} />
               <Route path="/local-staff" element={<RoleProtectedRoute minLevel={3}><LocalBusinessStaffPage /></RoleProtectedRoute>} />
 
               {/* Developer panel — hardcoded credentials, not for end users */}
@@ -425,11 +445,11 @@ function App() {
                 } 
               />
               </Routes>
-              </LiteLocalRouteGate>
+              </LocalBusinessRouteGate>
               </Suspense>
               </CountryGate>
 
-              {!(supabaseConfig.localBusinessServer && supabaseConfig.localServerEdition === 'lite') && <ChatWidget />}
+              {!(supabaseConfig.localBusinessServer && (supabaseConfig.localServerEdition === 'lite' || supabaseConfig.businessType === 'supplier_company')) && <ChatWidget />}
 
               <ToastContainer
                 position="top-right"

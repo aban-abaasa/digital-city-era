@@ -10,6 +10,10 @@ one-time-provisioned node secret inside the server container environment.
 
 The agent applies version-1 team-message events and supermarket catalog events
 to local tables, and quarantines unsupported event types or schema versions.
+When paired to a supplier company, it also refreshes a minimized, read-only
+store-inventory snapshot. A server can have a store pairing, a supplier
+pairing, or both; the supplier node credential remains separate from the store
+node credential.
 Cash sales use the local database's versioned outbox and sync to cloud
 transactions after the platform administrator applies
 `ADD_BUSINESS_LOCAL_CASH_SALES.sql` once to the shared cloud project. Customers
@@ -22,7 +26,9 @@ Nginx proxy. The installer binds the app and API to loopback by default or to
 a selected LAN IP when LAN access is enabled. The endpoint verifies locally stored PIN hashes and issues short-
 lived JWTs signed with the local Supabase JWT secret. The installer creates a
 one-use Admin setup code; the Admin can then add or disable local Admin and
-Cashier accounts. Local staff accounts do not synchronize with cloud Auth.
+Cashier accounts. Supplier-only nodes map their local Admin to the supplier
+workspace; Both mode adds the supplier workspace to the store Admin. Local
+staff accounts do not synchronize with cloud Auth.
 
 ## Local database setup
 

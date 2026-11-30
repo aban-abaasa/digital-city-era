@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FiAlertTriangle, FiPackage, FiRefreshCw, FiSearch, FiTrendingUp, FiTruck } from 'react-icons/fi';
-import { supabase } from '../services/supabase';
+import { supabase, supabaseConfig } from '../services/supabase';
 import { getCachedIdentity, isNetworkFailure, loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
 
 const number = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -12,10 +12,27 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
+    if (supabaseConfig.localBusinessServer) {
+      try {
+        const { data, error: localError } = await supabase.rpc('business_local_get_supplier_inventory');
+        if (localError) throw localError;
+        if (!data?.success) throw new Error(data?.error || 'Could not load saved supplier inventory.');
+        setResult(data.snapshot || { enabled: false, products: [] });
+        setLastSyncedAt(data.syncedAt || null);
+      } catch (localError) {
+        console.error('[SupplierStoreInventory] Could not load the local supplier snapshot:', localError);
+        setResult(null);
+        setError(localError.message || 'Could not load saved supplier inventory.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     const identity = getCachedIdentity();
     if (!navigator.onLine) {
       const cached = identity?.userId
@@ -34,6 +51,7 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
       if (rpcError) throw rpcError;
       const next = data || { enabled: false, products: [] };
       setResult(next);
+      setLastSyncedAt(null);
       if (identity?.role === 'supplier' && identity.userId) {
         await savePortalSnapshot('supplier', identity.userId, 'store-inventory', next);
       }
@@ -88,7 +106,7 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
       <div className="rounded-2xl border border-rose-200 bg-white p-6 shadow-sm">
         <h2 className="text-xl font-bold text-slate-900">Store stock and sales</h2>
         <p className="mt-2 text-sm text-rose-700">{error}</p>
-        <p className="mt-1 text-sm text-slate-600">Apply the latest supplier store inventory SQL migration, then refresh this panel.</p>
+        {!supabaseConfig.localBusinessServer && <p className="mt-1 text-sm text-slate-600">Apply the latest supplier store inventory SQL migration, then refresh this panel.</p>}
         <button type="button" onClick={load} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"><FiRefreshCw /> Retry</button>
       </div>
     );
@@ -116,7 +134,11 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
         <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div>
             <h2 className="font-bold text-slate-900">Store stock and sales</h2>
-            <p className="mt-1 text-sm text-slate-600">Stock and sales refresh automatically while this page is open, within each store’s sharing limit.</p>
+            <p className="mt-1 text-sm text-slate-600">
+              {supabaseConfig.localBusinessServer
+                ? `Saved supplier stock${lastSyncedAt ? ` · synced ${new Date(lastSyncedAt).toLocaleString()}` : ' · waiting for first sync'}. Changes refresh when this server reaches the cloud.`
+                : 'Stock and sales refresh automatically while this page is open, within each store’s sharing limit.'}
+            </p>
           </div>
           {onViewAll && <button type="button" onClick={onViewAll} className="self-start rounded-lg border border-indigo-200 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">Open Supply tracker</button>}
         </div>

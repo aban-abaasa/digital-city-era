@@ -58,6 +58,7 @@ const LocalStaffLogin = () => {
   const activeSession = getLocalStaffSession();
   if (activeSession) return <Navigate to="/local-home" replace />;
 
+  const supplierServer = supabaseConfig.businessType === 'supplier_company';
   const checking = ownerExists === undefined;
   const canToggle = ownerExists === null; // only when the server could not say which screen applies
 
@@ -96,10 +97,10 @@ const LocalStaffLogin = () => {
 
         <header className="bls-hero">
           <p className="bls-eyebrow">Business LAN</p>
-          <h1>{checking ? 'Local server' : setupMode ? 'Create the Admin account' : 'Staff sign in'}</h1>
+          <h1>{checking ? 'Local server' : setupMode ? `Create the ${supplierServer ? 'Supplier Admin' : 'Admin'} account` : 'Staff sign in'}</h1>
           <p className="bls-lead">
             {setupMode
-              ? 'This server has no Admin yet. Create the first Admin account with the setup code from the installer — then you can add Admin or Cashier accounts.'
+              ? `This server has no ${supplierServer ? 'Supplier Admin' : 'Admin'} yet. Create the first account with the setup code from the installer — then you can add local staff accounts.`
               : 'Sign in with your username and PIN. Accounts live on this business server, so the internet is not needed.'}
           </p>
         </header>
@@ -140,8 +141,8 @@ const LocalStaffLogin = () => {
                       </div>
                     </details>
                     <div className="bls-field">
-                      <label htmlFor="ls-store-name">Store name<small>printed on receipts</small></label>
-                      <input id="ls-store-name" className="bls-input" value={storeName} onChange={(event) => setStoreName(event.target.value)} autoComplete="organization" maxLength={120} placeholder="Enter your store name" required />
+                      <label htmlFor="ls-store-name">{supplierServer ? 'Supplier company name' : 'Store name'}{!supplierServer && <small>printed on receipts</small>}</label>
+                      <input id="ls-store-name" className="bls-input" value={storeName} onChange={(event) => setStoreName(event.target.value)} autoComplete="organization" maxLength={120} placeholder={supplierServer ? 'Enter your supplier company name' : 'Enter your store name'} required />
                     </div>
                     <div className="bls-field">
                       <label htmlFor="ls-name">Your name<small>shown to staff</small></label>
@@ -169,7 +170,7 @@ const LocalStaffLogin = () => {
                     <PinInput id="ls-pin2" label="Type the PIN again" value={pinAgain} onChange={setPinAgain} autoComplete="new-password" />
                     <ul className="bls-checks" aria-label="Checklist">
                       <Check ok={codeLooksRight}>Setup code is 64 letters and numbers</Check>
-                      <Check ok={storeName.trim().length > 0 && storeName.trim().length <= 120}>Store name is entered</Check>
+                      <Check ok={storeName.trim().length > 0 && storeName.trim().length <= 120}>{supplierServer ? 'Supplier company name is entered' : 'Store name is entered'}</Check>
                       <Check ok={USERNAME_OK.test(username.trim())}>Username is 3+ letters, numbers or . _ -</Check>
                       <Check ok={pinLengthOk}>PIN is 6 to 12 digits</Check>
                       <Check ok={pinsMatch}>Both PINs match</Check>
@@ -182,7 +183,7 @@ const LocalStaffLogin = () => {
                 {error && <p role="alert" className="bls-err">{error}</p>}
 
                 <button type="submit" disabled={working || (setupMode && !setupReady)} className="bls-btn is-block">
-                  <FiServer /> {working ? 'Please wait…' : setupMode ? 'Create Admin account' : 'Sign in'}
+                  <FiServer /> {working ? 'Please wait…' : setupMode ? `Create ${supplierServer ? 'Supplier Admin' : 'Admin'} account` : 'Sign in'}
                 </button>
               </form>
             )}

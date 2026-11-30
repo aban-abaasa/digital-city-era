@@ -307,7 +307,7 @@ async function main() {
   writeFileSync(join(targetDir, '.env'), envText, 'utf8');
   if (platform() !== 'win32') chmodSync(join(targetDir, '.env'), 0o600);
 
-  console.log('\nClaim the one-time pairing code created in the cloud Offline server settings.');
+  console.log('\nClaim the pairing code or codes created in cloud Offline server settings. For Both, paste the Store code first and the Supplier code second, separated by a comma.');
   const claim = spawnSync(process.execPath, [join(installedAgent, 'src', 'claim-node.js'), '.env.local-sync'], {
     cwd: targetDir,
     stdio: 'inherit',
@@ -336,6 +336,8 @@ async function main() {
     localServerEdition: edition,
     businessType,
     businessId,
+    supplierCompanyId: getEnvValue(localSyncEnv, 'BUSINESS_SYNC_SUPPLIER_BUSINESS_ID')
+      || (businessType === 'supplier_company' ? businessId : null),
     publicWebsiteUrl: getEnvValue(localSyncEnv, 'BUSINESS_PUBLIC_WEBSITE_URL') || 'https://icanera.space',
     receiptIncludeQr: getEnvValue(localSyncEnv, 'BUSINESS_RECEIPT_INCLUDE_QR') === 'true',
   };
@@ -397,9 +399,9 @@ async function main() {
     console.warn(`Could not create a desktop shortcut automatically: ${shortcutError.message || shortcutError}`);
   }
   console.log(edition === 'lite'
-    ? 'Lite includes this store\'s local catalog, product additions, and cash sales. Team chat and other optional services are not started.'
-    : 'Full includes the app shell, local team chat, this store\'s catalog/stock mirror, and the shared cash-sales ledger.');
-  console.log('\nOne-time local Admin setup code (enter it on the first staff sign-in screen):');
+    ? 'Lite includes the paired store catalog and cash sales, plus the optional supplier stock view when a supplier company is paired. Team chat and other optional services are not started.'
+    : 'Full includes the app shell, local team chat for paired business profiles, store catalog/stock mirror, cash-sales ledger, and the optional supplier stock view.');
+  console.log('\nOne-time local Admin setup code (or Supplier Admin setup code on a supplier-only server):');
   console.log(localSetupToken);
   console.log('Keep this code private. It stops working after the Admin account is created.');
   console.log('Staff accounts use local PINs and do not sync to cloud Auth. Digital City Era enables cloud sale sync once for the platform; contact support if pairing is unavailable. HTTPS and production security still need work.');

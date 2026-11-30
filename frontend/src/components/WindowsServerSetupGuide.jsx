@@ -168,16 +168,16 @@ const phases = [
       {
         id: 'cloud',
         title: 'Connect the server to your account',
-        hint: 'Three pastes — one at a time',
+        hint: 'Cloud URL, public key, pairing code(s)',
         body: (
           <>
-            <p>The installer then asks for three values. They come from the <strong>Connect your server</strong> card further down this page. <strong>Copy one value, paste it, press Enter, then copy the next.</strong> Never copy several things together — a multi-line paste presses Enter for you and puts answers in the wrong prompts.</p>
+            <p>The installer asks for the cloud URL, public key, and pairing code. They come from the <strong>Connect your server</strong> card further down this page. Copy the URL and key separately. For <strong>Both</strong>, paste the Store and Supplier pairing codes together, in that order, separated by a comma.</p>
             <ol>
               <li><strong>Cloud Supabase URL</strong> — Copy it from the card, then right-click inside the installer window to paste. It must be one line starting with <code>https://</code>.</li>
               <li><strong>Anon/publishable key</strong> — Copy it from the card and paste it. It is one very long line that wraps across the window; that is normal.</li>
-              <li><strong>One-time pairing code</strong> — only now, press <strong>Create one-time pairing code</strong> on this page, Copy it and paste it. It is 64 letters and numbers, works once and expires in 10 minutes.</li>
+              <li><strong>One-time pairing code</strong> — only now, press <strong>Create one-time pairing code</strong> on this page, copy it and paste it. Each code is 64 letters and numbers, works once, and expires in 10 minutes.</li>
             </ol>
-            <p className="bls-tip">You must be signed in as the business owner, with the right business chosen in the card. If the installer says the cloud migrations are missing, the platform administrator has to finish the one-time platform setup first — the code was not used.</p>
+            <p className="bls-tip">You must be signed in as the owner, with the Store, Supplier, or Both setup selected. Both needs one owned store and one owned supplier company. If the installer says cloud setup is missing, the platform administrator must finish the one-time setup first; the pairing code was not used.</p>
             <p>After this the installer downloads and starts the server. That takes several minutes; keep the window open and the computer awake.</p>
           </>
         ),

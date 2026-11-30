@@ -62,7 +62,10 @@ Storage configuration before promising file uploads. See the official
   supermarket admin, manager, cashier, supplier, POS, and ICAN wallet screens.
   The shared account menu also exposes the same setup page across app portals,
   including the BodaGo dashboard. That owner-facing page creates one-use,
-  ten-minute pairing codes, lists paired nodes, and revokes nodes. The
+  ten-minute pairing codes, lists paired nodes, and revokes nodes. Owners can
+  choose Store, Supplier, or Both; Both uses separate node credentials on one
+  installation. Supplier nodes receive only a read-only snapshot of their
+  company's approved store-stock view. The
   following cloud migrations are a one-time platform deployment handled by
   the Digital City Era platform administrator; customers do not run SQL. Apply
   the tax-setting migrations `ADD_SUPERMARKET_TAX_INCLUSION_SETTING.sql` then
@@ -74,7 +77,9 @@ Storage configuration before promising file uploads. See the official
   followed by `ADD_BUSINESS_LOCAL_STOCK_ADJUSTMENTS.sql`,
   `ADD_BUSINESS_LOCAL_CASH_SALES.sql`,
   `backend/database/migrations/ADD_RECEIPT_QR_AND_OFFLINE_STORE_PAGE.sql`, and
-  `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` to the cloud project. The customer setup
+  `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` to the cloud project. Supplier
+  support also needs `ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql` followed by
+  `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`. The customer setup
   page checks readiness and directs customers to support if platform setup is
   missing. The shared cloud project must already
   have the Digital City Era `public.products` and `public.inventory` tables;
@@ -87,12 +92,13 @@ Storage configuration before promising file uploads. See the official
   build three cross-platform installer ZIPs for different RAM/disk tiers. The
   installer packages the app shell, captures the store's public website and
   receipt QR default when pairing, pins the upstream Supabase Docker release,
-  creates local keys, claims the owner pairing code, binds app/API ports to
+  creates local keys, claims one or two owner pairing codes, binds app/API ports to
   loopback by default or a selected LAN IPv4 address, blocks host ports for
   Postgres, Supavisor, and Studio, and starts the transport worker.
-- `local-server/agent/src/claim-node.js` can also be run by itself to claim an
-  owner-generated pairing code and write the node credential to a server-side
-  `.env.local-sync` file.
+- `local-server/agent/src/claim-node.js` can also be run by itself to claim
+  owner-generated pairing codes and write node credentials to a server-side
+  `.env.local-sync` file. For Both, enter Store first and Supplier second,
+  separated by a comma.
 - Sync envelopes carry a schema version, stable event ID, registered source
   node, and original `occurred_at`; cloud `created_at` remains the receipt time.
   Protocol v3 acknowledges cloud events only after they are durable in the
@@ -163,9 +169,9 @@ Official references:
 1. A business owner opens **Offline server settings** from their business
    settings (or profile) while online from a supported desktop browser
    (`/business-local-server`).
-2. The cloud checks that the owner can administer the selected business, then
-   issues a short-lived, single-use pairing code. No cloud service-role key is
-   given to the business.
+2. The owner chooses Store, Supplier, or Both. The cloud checks ownership of
+   each selected business, then issues one short-lived, single-use pairing code
+   per scope. No cloud service-role key is given to the business.
 3. The operator downloads and runs the business-server preview package on a
    Windows, macOS, or Linux host with Node.js, Git, Docker, and recent Docker
    Compose. Windows also requires Git Bash. The installer pins Supabase
@@ -173,22 +179,25 @@ Official references:
    generates local secrets, and defaults to loopback-only access. An optional
    LAN mode binds to the selected business IPv4 address. At startup it creates
    a **STIMA** shortcut on the host computer to open the selected app address.
-4. The installer claims the pairing code, enrolls one node for that business,
-   and stores its credential in `.env.local-sync` on the server. It also
+4. The installer claims one node per selected scope and stores its credentials
+   in `.env.local-sync` on the server. For Both, paste the Store code first
+   and Supplier code second, separated by a comma. It also
    removes host-published Postgres/Supavisor ports and persists Storage in a
    named Docker volume.
-5. The installer serves the built app shell, creates a one-use Admin setup
-   code, and installs local staff sign-in with Admin/Cashier accounts. Full
-   configures the business-scoped text team channel; Lite omits Realtime and
+5. The installer serves the built app shell, creates a one-use setup code, and
+   installs local staff sign-in. Store servers use Admin/Cashier accounts;
+   supplier-only servers create a Supplier Admin. Full configures the
+   business-scoped text team channel; Lite omits Realtime and
    other optional services. It does not load the full app schema or sales data.
 6. In local-only mode, the host opens `http://127.0.0.1:8080`. If LAN mode was
    selected, devices on the same trusted LAN open the reserved server address
    at port 8080. The Admin uses the setup code once, creates local PIN
    accounts, then each worker signs in locally. The local database validates
    staff identity for local operations. At first setup, the Admin also enters
-   the store name used on local receipts.
+   the store name used on local receipts or the supplier-company name.
 7. When internet returns, the agent syncs supported local catalog, stock,
-   cash-sale, and (in Full) team-message events for the paired business.
+   cash-sale, and (in Full) team-message events for the paired business. A
+   supplier pairing refreshes an approved, read-only store inventory snapshot.
    Unsupported event types are quarantined.
 
 The generated server must have a supported local HTTPS/address strategy for

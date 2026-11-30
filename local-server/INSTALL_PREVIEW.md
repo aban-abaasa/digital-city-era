@@ -14,18 +14,21 @@ you can choose LAN access for phones, tablets, and other computers on a trusted
 business network. The HTTP preview is not a native phone package or an
 installable PWA.
 
-**This is preview software.** A paired supermarket server receives that
-supermarket's product names, prices, and stock, plus updates to that store's
-catalog. A local server does not search or read other stores' product names.
+**This is preview software.** A paired store server receives that store's
+product names, prices, and stock, plus updates to that store's catalog. An
+optional supplier pairing adds a read-only snapshot of only that supplier's
+approved store-stock and sales view. Both pairings can use one installation,
+with separate cloud credentials. A local server does not search or read other
+stores' product names.
 Cross-store product suggestions are available only in connected online add
 forms. Cash sales are saved to the shared local database, deduct local stock
 atomically, print named receipts, and queue a cloud transaction. Admins can
 edit product details and adjust stock in both editions. Full also queues local
 team messages; Lite leaves team chat and optional services stopped. Purchasing,
 ICAN, BodaGoEra, attachments, and other offline
-workflows are not enabled. Local accounts use only **Admin** and **Cashier**
-roles; the first setup account is an Admin and enters the store name that
-appears on local receipts. Wallet payments and invoice/bill-later
+workflows are not enabled. Store accounts use **Admin** and **Cashier** roles;
+supplier-only servers create a local Supplier Admin account. The first account
+enters the store or supplier-company name. Wallet payments and invoice/bill-later
 sales require the cloud app.
 
 ## Requirements
@@ -58,7 +61,9 @@ sales require the cloud app.
   `ADD_BUSINESS_LOCAL_STOCK_ADJUSTMENTS.sql` and
   `ADD_BUSINESS_LOCAL_CASH_SALES.sql`,
   `backend/database/migrations/ADD_RECEIPT_QR_AND_OFFLINE_STORE_PAGE.sql`, and
-  `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` in that order. If the setup page says it
+  `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` in that order. For supplier support,
+  apply `ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql`, then
+  `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`. If the setup page says it
   is waiting for platform setup, contact support; do not run these files.
 - The shared cloud project already has the Digital City Era `public.products`
   and `public.inventory` tables. These setup migrations add the sync layer,
@@ -66,9 +71,9 @@ sales require the cloud app.
 
 ## Install
 
-1. While signed in as the business owner, open **Offline server settings** in
-   the business app (also available from Profile) and create a one-time pairing
-   code.
+1. While signed in as the owner, open **Offline server settings**. Choose
+   **Store**, **Supplier**, or **Both**. Both requires an owned supermarket and
+   supplier company, and creates two one-time codes.
 2. Download one of these ZIPs and extract it on the server computer:
    `business-local-server-2gb-ram-lite-20gb-disk.zip` for 2 GB RAM and at least
    20 GB free disk; `business-local-server-2gb-ram-lite-40gb-disk.zip` for the
@@ -92,9 +97,9 @@ sales require the cloud app.
 
 4. Enter a new installation folder, choose local-only or LAN access, and type
    `YES` after reviewing the preview limitations. The installer asks for the
-   cloud Supabase project URL, public anon/publishable key, and the one-time
-   pairing code. It checks for cloud protocol v4, product-edit sync, team-history bootstrap, and
-   supermarket-catalog support before consuming the code.
+   cloud Supabase project URL, public anon/publishable key, and pairing code.
+   For Both, paste the Store code first and Supplier code second, separated by
+   a comma. It checks cloud setup before consuming either code.
 
    - **Folder:** type a full path that starts with the drive and a backslash and
      sits one folder inside the drive, for example
@@ -105,11 +110,10 @@ sales require the cloud app.
      LAN only if other devices need access; then provide the server's LAN IPv4
      address and reserve it in the router. LAN mode uses HTTP, so keep it on a
      trusted business network and do not forward its ports to the internet.
-   - **Cloud values:** copy and paste **one value at a time** (URL, then key,
-     then pairing code). A multi-line paste presses Enter for you and puts
-     answers in the wrong prompts. Create the pairing code on the Offline
-     server settings page only when the installer asks for it: it works once
-     and expires after 10 minutes.
+   - **Cloud values:** paste URL and public key separately. Paste both pairing
+     codes together, Store first, separated by a comma. Create codes only when
+     the installer asks for them: each code works once and expires after 10
+     minutes.
 
 When startup finishes, the installer creates a **STIMA** desktop shortcut on
 the host computer. It opens the chosen local or LAN address. In local-only
@@ -135,7 +139,8 @@ Start Docker Desktop, wait for **Engine running**, and check that
 Open the STIMA desktop shortcut or the app address printed by the installer.
 Local-only mode uses `http://127.0.0.1:8080`; LAN mode uses the selected server
 IPv4 address. On a new server the sign-in page opens on
-**Create the Admin account**. Enter the one-time Admin setup code (the
+**Create the Admin account** (or Supplier Admin for a supplier-only server).
+Enter the one-time setup code (the
 installer prints it; to show it again, run
 `Select-String LOCAL_SETUP_TOKEN .env.local-sync` in the install folder), your
 name, a username (3-64 letters, numbers, `.`, `_` or `-`, no spaces) and a PIN
@@ -143,9 +148,10 @@ of 6-12 digits, typed twice. There is no PIN recovery email on a local server,
 so keep a written copy somewhere safe. After the Admin exists the setup code
 stops working and the page shows only the normal staff sign-in.
 
-After signing in, the **Home** page links to the cashier station for cash sales.
-Admins can manage local Admin/Cashier accounts and open product setup. The
-same pairing, first Admin setup, and PIN sign-in flow is used for both editions.
+After signing in, the **Home** page links to the store cashier and product
+tools, or the supplier stock-and-sales view for a supplier-only server. Admins
+can manage local accounts. Both mode includes store tools and the supplier
+stock view. The same pairing and PIN sign-in flow is used for both editions.
 
 ## Products and stock
 
@@ -194,8 +200,8 @@ another store is never suggested or loaded by the local server.
 
 ## If setup stops part-way
 
-Once the installer has printed `Paired node ...` the pairing code is used up and
-the configuration is saved. If it then stops (for example `unexpected EOF`
+Once the installer has printed `Paired 1 business node` or `Paired 2 business
+nodes`, the pairing code(s) are used up and the configuration is saved. If it then stops (for example `unexpected EOF`
 while pulling images because the internet dropped), do not re-run the
 installer: it refuses an existing folder. Resume from PowerShell in the
 install folder. For a Full install, use:

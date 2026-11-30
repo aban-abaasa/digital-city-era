@@ -8,6 +8,8 @@ const jwtSecret = process.env.JWT_SECRET;
 const setupToken = process.env.LOCAL_SETUP_TOKEN;
 const businessId = process.env.BUSINESS_SYNC_BUSINESS_ID;
 const businessType = process.env.BUSINESS_SYNC_BUSINESS_TYPE;
+const supplierBusinessId = process.env.BUSINESS_SYNC_SUPPLIER_BUSINESS_ID
+  || (businessType === 'supplier_company' ? businessId : '');
 const port = Math.max(1, Number(process.env.LOCAL_AUTH_PORT) || 3010);
 const sessionLifetimeSeconds = 8 * 60 * 60;
 
@@ -25,13 +27,17 @@ for (const [name, value] of Object.entries({
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 if (!uuidPattern.test(businessId)) throw new Error('BUSINESS_SYNC_BUSINESS_ID must be a UUID.');
-if (!['supermarket', 'business_profile'].includes(businessType)) throw new Error('BUSINESS_SYNC_BUSINESS_TYPE is invalid.');
+if (!['supermarket', 'business_profile', 'supplier_company'].includes(businessType)) throw new Error('BUSINESS_SYNC_BUSINESS_TYPE is invalid.');
+if (supplierBusinessId && !uuidPattern.test(supplierBusinessId)) throw new Error('BUSINESS_SYNC_SUPPLIER_BUSINESS_ID must be a UUID.');
 if (jwtSecret.length < 32) throw new Error('JWT_SECRET must contain at least 32 characters.');
 
 const base64url = (value) => Buffer.from(value).toString('base64url');
 
 function issueStaffJwt(staff) {
   const issuedAt = Math.floor(Date.now() / 1000);
+  const effectiveRole = supplierBusinessId && businessType === 'supplier_company'
+    ? 'supplier'
+    : staff.role;
   const header = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const payload = base64url(JSON.stringify({
     aud: 'authenticated',
@@ -45,13 +51,15 @@ function issueStaffJwt(staff) {
       providers: ['business-local'],
       business_id: staff.businessId,
       business_type: businessType,
+      ...(supplierBusinessId ? { supplier_company_id: supplierBusinessId } : {}),
       local_role: staff.isOwner ? 'owner' : staff.role,
     },
     user_metadata: {
       full_name: staff.displayName,
       username: staff.username,
-      role: staff.role,
+      role: effectiveRole,
       local_server: true,
+      ...(supplierBusinessId ? { supplier_company_id: supplierBusinessId } : {}),
     },
   }));
   const message = `${header}.${payload}`;
@@ -64,9 +72,10 @@ function issueStaffJwt(staff) {
       username: staff.username,
       name: staff.displayName,
       full_name: staff.displayName,
-      role: staff.role,
+      role: effectiveRole,
       localRole: staff.isOwner ? 'owner' : staff.role,
       businessId: staff.businessId,
+      ...(supplierBusinessId ? { supplierCompanyId: supplierBusinessId } : {}),
     },
   };
 }

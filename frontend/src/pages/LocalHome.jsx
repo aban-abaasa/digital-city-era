@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { FiChevronRight, FiLogOut, FiMonitor, FiPackage, FiServer, FiShoppingCart, FiUsers } from 'react-icons/fi';
+import { FiChevronRight, FiLogOut, FiMonitor, FiPackage, FiServer, FiShoppingCart, FiTrendingUp, FiUsers } from 'react-icons/fi';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, supabaseConfig } from '../services/supabase';
 import useSupermarketBranding from '../hooks/useSupermarketBranding';
@@ -31,7 +31,7 @@ const LocalHome = () => {
   const [catalogCount, setCatalogCount] = useState(undefined); // undefined = loading, null = could not read
 
   useEffect(() => {
-    if (!supabaseConfig.localBusinessServer || !user) return undefined;
+    if (!supabaseConfig.localBusinessServer || !user || supabaseConfig.businessType === 'supplier_company') return undefined;
     let cancelled = false;
     supabase
       .from('business_local_catalog')
@@ -46,7 +46,9 @@ const LocalHome = () => {
 
   const isLite = supabaseConfig.localServerEdition === 'lite';
   const isAdmin = user.localRole === 'owner' || user.localRole === 'admin';
-  const roleLabel = isAdmin ? 'Admin' : 'Cashier';
+  const supplierOnlyServer = supabaseConfig.businessType === 'supplier_company';
+  const hasSupplierWorkspace = Boolean(supabaseConfig.supplierCompanyId);
+  const roleLabel = user.role === 'supplier' ? 'Supplier Admin' : isAdmin ? 'Admin' : 'Cashier';
   const name = (user.name || user.username || '').split(' ')[0];
 
   const signOut = async () => {
@@ -63,9 +65,9 @@ const LocalHome = () => {
               <p className="bls-lead">You are signed in to this business server as <strong>{roleLabel}</strong>{isLite ? ' on the Lite setup.' : '.'} It keeps working when the internet is down.</p>
           <div className="bls-stats">
             <span><FiServer style={{ verticalAlign: '-2px' }} /> {window.location.host}</span>
-            <span>
-              {catalogCount === undefined ? 'Checking catalog…' : catalogCount === null ? 'Catalog unavailable' : `${catalogCount} ${catalogCount === 1 ? 'product' : 'products'} in the local catalog`}
-            </span>
+            {supplierOnlyServer
+              ? <span>Supplier inventory refreshes whenever this server connects to the cloud</span>
+              : <span>{catalogCount === undefined ? 'Checking catalog…' : catalogCount === null ? 'Catalog unavailable' : `${catalogCount} ${catalogCount === 1 ? 'product' : 'products'} in the local catalog`}</span>}
           </div>
         </header>
 
@@ -78,8 +80,9 @@ const LocalHome = () => {
           </div>
           <div className="bls-body">
             <div className="bls-tiles">
-              <Tile to="/cashier-portal" icon={FiShoppingCart} title="Cashier station" tag="Cash sales" text="Build a basket from this store’s local catalog and record cash sales." />
-              {isAdmin && <Tile to="/local-inventory" icon={FiPackage} title="Products & inventory" text="Add and edit products, then review stock or record a reasoned stock change." />}
+              {!supplierOnlyServer && <Tile to="/cashier-portal" icon={FiShoppingCart} title="Cashier station" tag="Cash sales" text="Build a basket from this store’s local catalog and record cash sales." />}
+              {!supplierOnlyServer && isAdmin && <Tile to="/local-inventory" icon={FiPackage} title="Products & inventory" text="Add and edit products, then review stock or record a reasoned stock change." />}
+              {hasSupplierWorkspace && isAdmin && <Tile to="/supplier-local-inventory" icon={FiTrendingUp} title="Supplier stock and sales" text="View your company’s saved store stock, sales activity, and delivery suggestions." />}
               {isAdmin && <Tile to="/local-staff" icon={FiUsers} title="Manage local staff" text="Create Admin or Cashier accounts, hand over their PINs, and disable accounts." />}
               {isAdmin && <Tile to="/business-local-server" icon={FiMonitor} title="Server settings" text="This server’s status and how phones and tablets connect." />}
             </div>

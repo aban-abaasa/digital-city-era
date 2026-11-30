@@ -94,7 +94,7 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
       try {
         if (supabaseConfig.localBusinessServer) {
           const localUser = getLocalStaffSession()?.user;
-          finishWithDecision(Boolean(localUser), localUser?.role?.toLowerCase() || null);
+          finishWithDecision(Boolean(localUser), localUser?.role?.toLowerCase() || null, false, localUser?.localRole || null);
           return;
         }
 
@@ -231,7 +231,7 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
     // Resolve whether this render needs to redirect, and if so, whether
     // that redirect is safe or part of a loop — decided once, here, instead
     // of recomputed (and re-triggering sessionStorage writes) on every render.
-    const finishWithDecision = (isAuthenticated, resolvedRole, supplierTeamMember = false) => {
+    const finishWithDecision = (isAuthenticated, resolvedRole, supplierTeamMember = false, localRole = null) => {
       setAuthenticated(isAuthenticated);
       setRole(resolvedRole);
       setLoading(false);
@@ -240,7 +240,8 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         resolvedRole === 'admin' ||
         (typeof minLevel === 'number' && (ROLE_LEVEL[resolvedRole] ?? -1) >= minLevel) ||
         (exactRoles && exactRoles.includes(resolvedRole)) ||
-        (allowSupplierTeam && supplierTeamMember)
+        (allowSupplierTeam && supplierTeamMember) ||
+        (supabaseConfig.localBusinessServer && location.pathname === '/local-staff' && ['owner', 'admin'].includes(localRole))
       );
       console.log('[ROLE-GUARD] isAuthenticated=', isAuthenticated, 'resolvedRole=', resolvedRole, 'minLevel=', minLevel, 'exactRoles=', exactRoles, 'isAllowed=', isAllowed);
 

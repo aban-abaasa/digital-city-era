@@ -23,16 +23,31 @@ const nodeId = process.env.BUSINESS_SYNC_NODE_ID;
 const nodeSecret = process.env.BUSINESS_SYNC_NODE_SECRET;
 const businessType = process.env.BUSINESS_SYNC_BUSINESS_TYPE;
 const businessId = process.env.BUSINESS_SYNC_BUSINESS_ID;
+const supplierNodeId = process.env.BUSINESS_SYNC_SUPPLIER_NODE_ID
+  || (businessType === 'supplier_company' ? nodeId : '');
+const supplierNodeSecret = process.env.BUSINESS_SYNC_SUPPLIER_NODE_SECRET
+  || (businessType === 'supplier_company' ? nodeSecret : '');
+const supplierBusinessId = process.env.BUSINESS_SYNC_SUPPLIER_BUSINESS_ID
+  || (businessType === 'supplier_company' ? businessId : '');
 const pollMs = Math.max(5000, Number(process.env.BUSINESS_SYNC_POLL_MS) || 15000);
 const batchSize = 100;
 const requestTimeoutMs = 20000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-if (!['supermarket', 'business_profile'].includes(businessType)) {
-  throw new Error('BUSINESS_SYNC_BUSINESS_TYPE must be supermarket or business_profile.');
+if (!['supermarket', 'business_profile', 'supplier_company'].includes(businessType)) {
+  throw new Error('BUSINESS_SYNC_BUSINESS_TYPE must be supermarket, business_profile, or supplier_company.');
 }
 if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(businessId)) {
   throw new Error('BUSINESS_SYNC_BUSINESS_ID must be a UUID returned by the pairing service.');
+}
+if (Boolean(supplierNodeId) !== Boolean(supplierNodeSecret)
+    || Boolean(supplierNodeId) !== Boolean(supplierBusinessId)) {
+  throw new Error('Supplier sync needs a complete supplier node ID, secret, and company ID.');
+}
+if (supplierNodeId && (!UUID_PATTERN.test(supplierNodeId)
+    || !UUID_PATTERN.test(supplierBusinessId)
+    || !/^[a-f0-9]{64}$/i.test(supplierNodeSecret))) {
+  throw new Error('Supplier sync credentials returned by the pairing service are invalid.');
 }
 
 let running = false;
@@ -228,6 +243,39 @@ async function pullCloudEvents() {
   return events.length;
 }
 
+async function syncSupplierInventorySnapshot() {
+  if (!supplierNodeId) return false;
+  const result = await request(cloudBaseUrl, cloudAnonKey, 'rpc/get_business_local_supplier_inventory_snapshot_v1', {
+    method: 'POST',
+    body: {
+      p_node_id: supplierNodeId,
+      p_node_secret: supplierNodeSecret,
+    },
+  });
+  if (!result?.success) throw new Error(result?.error || 'Cloud rejected the supplier inventory node credentials.');
+  if (String(result.businessId || '') !== supplierBusinessId
+      || !result.snapshot || typeof result.snapshot !== 'object'
+      || !Array.isArray(result.snapshot.products)) {
+    throw new Error('Cloud returned an invalid supplier inventory snapshot.');
+  }
+
+  await request(
+    localBaseUrl,
+    localKey,
+    'business_local_supplier_inventory_snapshot?on_conflict=business_id',
+    {
+      method: 'POST',
+      body: {
+        business_id: supplierBusinessId,
+        snapshot: result.snapshot,
+        synced_at: new Date().toISOString(),
+      },
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    }
+  );
+  return true;
+}
+
 async function recordSyncSuccess() {
   const syncedAt = new Date().toISOString();
   await request(
@@ -408,9 +456,15 @@ async function syncOnce() {
   if (running || stopped) return;
   running = true;
   try {
-    const [pushed, pulled] = await Promise.all([pushLocalEvents(), pullCloudEvents()]);
+    const [pushed, pulled, supplierSnapshot] = await Promise.all([
+      pushLocalEvents(),
+      pullCloudEvents(),
+      syncSupplierInventorySnapshot(),
+    ]);
     await recordSyncSuccess();
-    if (pushed || pulled) console.info(`[local-sync] accepted ${pushed} outbound and received ${pulled} inbound events`);
+    if (pushed || pulled || supplierSnapshot) {
+      console.info(`[local-sync] accepted ${pushed} outbound, received ${pulled} inbound events${supplierSnapshot ? ', and refreshed supplier inventory' : ''}`);
+    }
   } catch (error) {
     console.warn('[local-sync] sync attempt failed; queued events will retry:', error.message);
     try {

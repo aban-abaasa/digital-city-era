@@ -1363,4 +1363,75 @@ $$;
 REVOKE ALL ON FUNCTION public.business_local_record_cash_sale(JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.business_local_record_cash_sale(JSONB) TO authenticated;
 
+-- Supplier-company nodes keep a minimized, read-only copy of the supplier's
+-- approved store-stock view. The sync agent is the only writer; local supplier
+-- admins can read only the snapshot for their paired company.
+CREATE TABLE IF NOT EXISTS public.business_local_supplier_inventory_snapshot (
+  business_id UUID PRIMARY KEY,
+  snapshot JSONB NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
+  synced_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.business_local_supplier_inventory_snapshot ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.business_local_supplier_inventory_snapshot FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.business_local_supplier_inventory_snapshot TO authenticated;
+GRANT ALL ON TABLE public.business_local_supplier_inventory_snapshot TO service_role;
+DROP POLICY IF EXISTS business_local_supplier_inventory_snapshot_read
+  ON public.business_local_supplier_inventory_snapshot;
+CREATE POLICY business_local_supplier_inventory_snapshot_read
+  ON public.business_local_supplier_inventory_snapshot
+  FOR SELECT TO authenticated
+  USING (
+    business_id::TEXT = COALESCE(
+      auth.jwt()->'app_metadata'->>'supplier_company_id',
+      CASE WHEN auth.jwt()->'app_metadata'->>'business_type' = 'supplier_company'
+        THEN auth.jwt()->'app_metadata'->>'business_id' END
+    )
+    AND auth.jwt()->'app_metadata'->>'local_role' IN ('owner', 'admin')
+  );
+
+CREATE OR REPLACE FUNCTION public.business_local_get_supplier_inventory()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_company_id UUID;
+  v_result JSONB;
+BEGIN
+  IF auth.uid() IS NULL
+     OR auth.jwt()->'app_metadata'->>'local_role' NOT IN ('owner', 'admin') THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Only a local supplier Admin can view supplied store inventory.');
+  END IF;
+
+  v_company_id := COALESCE(
+    NULLIF(auth.jwt()->'app_metadata'->>'supplier_company_id', '')::UUID,
+    CASE WHEN auth.jwt()->'app_metadata'->>'business_type' = 'supplier_company'
+      THEN NULLIF(auth.jwt()->'app_metadata'->>'business_id', '')::UUID END
+  );
+  IF v_company_id IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'error', 'This local server is not paired to a supplier company.');
+  END IF;
+
+  SELECT jsonb_build_object(
+    'success', true,
+    'snapshot', snapshot,
+    'syncedAt', synced_at
+  ) INTO v_result
+  FROM public.business_local_supplier_inventory_snapshot
+  WHERE business_id = v_company_id;
+
+  RETURN COALESCE(v_result, jsonb_build_object(
+    'success', true,
+    'snapshot', jsonb_build_object('enabled', false, 'products', '[]'::JSONB),
+    'syncedAt', NULL
+  ));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.business_local_get_supplier_inventory() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.business_local_get_supplier_inventory() TO authenticated;
+
 NOTIFY pgrst, 'reload schema';
