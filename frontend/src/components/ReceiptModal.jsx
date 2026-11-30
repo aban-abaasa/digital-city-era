@@ -18,11 +18,11 @@ import useSupermarketBranding from '../hooks/useSupermarketBranding';
 import { supabaseConfig } from '../services/supabase';
 import { useBackLayer } from '../hooks/useBackLayer';
 
-const ReceiptModal = ({ isOpen, onClose, saleData }) => {
+const ReceiptModal = ({ isOpen, onClose, saleData, initialTab = 'preview' }) => {
   useBackLayer(isOpen, onClose);
   const branding = useSupermarketBranding();
   const storeName = saleData?.companyInfo?.name || branding?.name || 'Your Supermarket';
-  const [activeTab, setActiveTab] = useState('preview');
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -32,6 +32,10 @@ const ReceiptModal = ({ isOpen, onClose, saleData }) => {
   useEffect(() => {
     setIncludeQr(Boolean(saleData?.includeQr ?? branding?.receiptIncludeQr));
   }, [saleData?.saleNumber, saleData?.receiptNumber, branding?.receiptIncludeQr]);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [saleData?.saleNumber, saleData?.receiptNumber, initialTab]);
 
   if (!isOpen || !saleData) return null;
   const brandedSaleData = {

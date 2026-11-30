@@ -78,9 +78,10 @@ const DualScannerInterface = ({ onBarcodeScanned, onClose, inventoryProducts = [
 
   // � Load products from Supabase on mount
   useEffect(() => {
-    // Admin scans only capture the code (see handleScannedBarcode) — pulling every
-    // active product down first would just delay and compete with the scan.
-    if (context !== 'admin') loadProductsFromSupabase();
+    // Admin and parent-handled POS scans own their product lookup, so loading a
+    // second catalog here would only delay scanning and duplicate that work.
+    if (context !== 'admin' && !onScanHandled) loadProductsFromSupabase();
+    else setLoadingProducts(false);
 
     return () => {
       if (scanFlashTimeoutRef.current) clearTimeout(scanFlashTimeoutRef.current);

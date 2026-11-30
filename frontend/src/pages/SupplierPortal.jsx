@@ -1025,6 +1025,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
           id: item.id,
           supplier_catalog_item_id: item.id,
           name: item.name,
+          brand: item.brand || '',
           image_url: item.image_url || '',
           barcode: item.barcode || '',
           sku: item.sku || '',
