@@ -28,6 +28,35 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (() => {
+        const showBootFailure = () => {
+          const root = document.getElementById('root');
+          if (!root || root.childElementCount) return;
+          const screen = document.createElement('main');
+          screen.setAttribute('role', 'alert');
+          screen.style.cssText = 'box-sizing:border-box;min-height:100dvh;padding:12vh 24px 32px;background:#061510;color:#ecfdf5;font:16px system-ui,sans-serif;text-align:center';
+          screen.innerHTML = '<h1 style="color:#f5dfa0;font-size:24px">App did not finish loading</h1><p style="max-width:32rem;margin:16px auto;line-height:1.6">If this phone is offline, connect once and reopen the app so it can save the files needed for offline use.</p>';
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = 'Reload app';
+          button.style.cssText = 'margin-top:12px;border:0;border-radius:10px;padding:12px 20px;background:#0f766e;color:white;font:inherit;font-weight:700';
+          button.addEventListener('click', () => window.location.reload());
+          screen.appendChild(button);
+          root.replaceChildren(screen);
+        };
+        window.setTimeout(showBootFailure, 10000);
+
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (window.__SUPERMARTKERA_SW_REFRESHING) return;
+            window.__SUPERMARTKERA_SW_REFRESHING = true;
+            window.location.reload();
+          });
+          navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+        }
+      })();
+    </script>
     <script src="/runtime-config.js"></script>
     <script type="module" src="/src/main.jsx"></script>
   </body>

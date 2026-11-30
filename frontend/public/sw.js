@@ -1,4 +1,4 @@
-const CACHE_NAME = 'supermartkera-v9';
+const CACHE_NAME = 'supermartkera-v10';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -38,6 +38,10 @@ self.addEventListener('install', (event) => {
       const response = await fetch(new Request(url, { cache: 'reload' }));
       if (response.ok) await cache.put(url, response);
     }));
+    // Do not activate this worker until every app chunk is on the device.
+    // Otherwise a phone can receive the new shell, lose its connection, and
+    // be left with an empty page when it tries to open a lazy-loaded portal.
+    await precacheApp({ requireComplete: true, pruneStale: false });
   })());
   self.skipWaiting();
 });
@@ -55,20 +59,31 @@ self.addEventListener('activate', (event) => {
 // modal never opened before going offline would be missing. asset-manifest.json
 // (written at build time, see vite.config.js) lists every JS/CSS file of this
 // build; this stores all of them, and drops files from older builds.
-async function precacheApp() {
+async function precacheApp({ requireComplete = false, pruneStale = true } = {}) {
   const response = await fetch('/asset-manifest.json', { cache: 'no-store' });
-  if (!response.ok) return;
+  if (!response.ok) {
+    if (requireComplete) throw new Error(`Could not load the app asset manifest: ${response.status}`);
+    return;
+  }
   const { files } = await response.json();
-  if (!Array.isArray(files)) return;
+  if (!Array.isArray(files) || files.length === 0) {
+    if (requireComplete) throw new Error('The app asset manifest is empty.');
+    return;
+  }
 
   const cache = await caches.open(CACHE_NAME);
   const wanted = new Set(files.map((file) => new URL(file, self.location.origin).href));
 
-  await Promise.allSettled(files.map(async (file) => {
+  const cacheFile = async (file) => {
     if (await cache.match(file)) return; // content-hashed name: same name = same bytes
     const asset = await fetch(file);
-    if (asset.ok) await cache.put(file, asset);
-  }));
+    if (!asset.ok) throw new Error(`Could not save app asset ${file}: ${asset.status}`);
+    await cache.put(file, asset);
+  };
+  if (requireComplete) await Promise.all(files.map(cacheFile));
+  else await Promise.allSettled(files.map(cacheFile));
+
+  if (!pruneStale) return;
 
   const stale = (await cache.keys()).filter((request) => {
     const { pathname, href } = new URL(request.url);

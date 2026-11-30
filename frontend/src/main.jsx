@@ -32,8 +32,9 @@ if ('serviceWorker' in navigator) {
         // 'controllerchange' fires here and we reload once to pick it up.
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (refreshing) return;
+          if (refreshing || window.__SUPERMARTKERA_SW_REFRESHING) return;
           refreshing = true;
+          window.__SUPERMARTKERA_SW_REFRESHING = true;
           window.location.reload();
         });
 
