@@ -1,5 +1,14 @@
-const CACHE_NAME = 'supermartkera-v6';
-const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/images/supermarketera-apk.jpg', '/icons/supermarketera-192.png', '/icons/supermarketera-512.png'];
+const CACHE_NAME = 'supermartkera-v7';
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/runtime-config.js',
+  '/asset-manifest.json',
+  '/manifest.webmanifest',
+  '/images/supermarketera-apk.jpg',
+  '/icons/supermarketera-192.png',
+  '/icons/supermarketera-512.png'
+];
 
 // How long a same-origin request may wait on the network before falling back
 // to the saved copy. A till on a dead uplink is often "online" as far as the
@@ -21,7 +30,16 @@ function unavailableResponse(request) {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL).catch(() => undefined)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    // Cache shell entries independently. Cache.addAll() rejects the whole
+    // batch when one optional image or deployment file is missing, which can
+    // otherwise leave an installed phone with no offline document at all.
+    await Promise.allSettled(APP_SHELL.map(async (url) => {
+      const response = await fetch(new Request(url, { cache: 'reload' }));
+      if (response.ok) await cache.put(url, response);
+    }));
+  })());
   self.skipWaiting();
 });
 

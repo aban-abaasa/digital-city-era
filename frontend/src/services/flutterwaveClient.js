@@ -5,6 +5,42 @@
  */
 
 const PUBLIC_KEY = import.meta.env.VITE_FLUTTERWAVE_PUBLIC_KEY;
+const FLUTTERWAVE_SCRIPT_URL = 'https://checkout.flutterwave.com/v3.js';
+let flutterwaveScriptPromise;
+
+function loadFlutterwaveCheckout() {
+  if (window.FlutterwaveCheckout) return Promise.resolve();
+  if (flutterwaveScriptPromise) return flutterwaveScriptPromise;
+
+  flutterwaveScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = FLUTTERWAVE_SCRIPT_URL;
+    script.async = true;
+    const timeout = window.setTimeout(() => {
+      script.remove();
+      reject(new Error('Flutterwave is taking too long to connect. Check your connection and try again.'));
+    }, 15000);
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      if (window.FlutterwaveCheckout) resolve();
+      else {
+        script.remove();
+        reject(new Error('Flutterwave checkout did not finish loading. Please try again.'));
+      }
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      script.remove();
+      reject(new Error('Could not connect to Flutterwave. Check your connection and try again.'));
+    };
+    document.head.appendChild(script);
+  }).catch((error) => {
+    flutterwaveScriptPromise = null;
+    throw error;
+  });
+
+  return flutterwaveScriptPromise;
+}
 
 export function generateTxRef(prefix) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
@@ -21,14 +57,13 @@ export function generateTxRef(prefix) {
  *   paymentOptions?:string, allPaymentOptions?:boolean}} params
  * @returns {Promise<{status:'successful'|'cancelled'|'failed', transaction_id?:string, tx_ref:string, raw_status?:string}>}
  */
-export function payWithFlutterwave(params) {
+export async function payWithFlutterwave(params) {
+  if (!PUBLIC_KEY) throw new Error('Flutterwave is not configured for this app.');
+  await loadFlutterwaveCheckout();
+
   return new Promise((resolve, reject) => {
     if (!window.FlutterwaveCheckout) {
-      reject(new Error('Flutterwave checkout is not available. Please refresh and try again.'));
-      return;
-    }
-    if (!PUBLIC_KEY) {
-      reject(new Error('Flutterwave is not configured for this app.'));
+      reject(new Error('Flutterwave checkout is not available. Please try again.'));
       return;
     }
 
