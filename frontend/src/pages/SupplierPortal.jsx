@@ -1731,6 +1731,13 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
     return 'Good Evening';
   };
 
+  // Older offline profile snapshots may not include these optional lists.
+  // Keep a stale or incomplete snapshot from crashing the whole portal render.
+  const supplierLanguages = Array.isArray(supplierProfile.languages) ? supplierProfile.languages : [];
+  const supplierDeliveryAreas = Array.isArray(supplierProfile.deliveryAreas) ? supplierProfile.deliveryAreas : [];
+  const supplierCertifications = Array.isArray(supplierProfile.certifications) ? supplierProfile.certifications : [];
+  const supplierSpecialties = Array.isArray(supplierProfile.specialties) ? supplierProfile.specialties : [];
+
   const COLORS = ['#3B82F6', '#8B5CF6', '#10B981', '#F59E0B', '#EF4444'];
 
   const renderProfile = () => (
@@ -1958,7 +1965,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
             <div>
               <p className="text-sm text-gray-500">Languages</p>
               <div className="flex flex-wrap gap-2 mt-2">
-                {supplierProfile.languages.map(lang => (
+                {supplierLanguages.map(lang => (
                   <span key={lang} className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-medium">
                     {lang}
                   </span>
@@ -1968,13 +1975,13 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
             <div>
               <p className="text-sm text-gray-500">Delivery Areas</p>
               <div className="flex flex-wrap gap-2 mt-2">
-                {supplierProfile.deliveryAreas.slice(0, 3).map(area => (
+                {supplierDeliveryAreas.slice(0, 3).map(area => (
                   <span key={area} className="px-2 py-1 bg-purple-100 text-purple-700 rounded-full text-xs font-medium">
                     {area}
                   </span>
                 ))}
                 <span className="px-2 py-1 bg-gray-100 text-gray-700 rounded-full text-xs font-medium">
-                  +{supplierProfile.deliveryAreas.length - 3} more
+                  +{Math.max(0, supplierDeliveryAreas.length - 3)} more
                 </span>
               </div>
             </div>
@@ -2074,7 +2081,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
             <FiShield className="h-6 w-6 text-green-500" />
           </div>
           <div className="grid grid-cols-2 gap-4">
-            {supplierProfile.certifications.map((cert, index) => (
+            {supplierCertifications.map((cert, index) => (
               <div key={index} className="flex items-center space-x-3 p-4 bg-green-50 rounded-xl border-2 border-green-200">
                 <FiCheckCircle className="h-8 w-8 text-green-600" />
                 <div>
@@ -2102,7 +2109,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
             <FiPackage className="h-6 w-6 text-purple-500" />
           </div>
           <div className="space-y-3">
-            {supplierProfile.specialties.map((specialty, index) => (
+            {supplierSpecialties.map((specialty, index) => (
               <div key={index} className="flex items-center justify-between p-4 bg-purple-50 rounded-xl border-2 border-purple-200">
                 <div className="flex items-center space-x-3">
                   <div className="w-10 h-10 bg-purple-500 rounded-lg flex items-center justify-center">

@@ -6,6 +6,20 @@ const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/images/superma
 // browser knows, so without this every page load hangs until the OS gives up.
 const NETWORK_TIMEOUT_MS = 5000;
 
+function unavailableResponse(request) {
+  const headers = { 'Cache-Control': 'no-store' };
+  if (request.mode === 'navigate') {
+    headers['Content-Type'] = 'text/html; charset=utf-8';
+    return new Response(
+      '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connection unavailable</title><body style="font:16px system-ui,sans-serif;max-width:36rem;margin:12vh auto;padding:0 1.25rem;color:#1f2937"><h1>Connection unavailable</h1><p>This page is not saved on this device yet. Reconnect to the internet and refresh.</p></body></html>',
+      { status: 503, headers }
+    );
+  }
+
+  headers['Content-Type'] = 'text/plain; charset=utf-8';
+  return new Response('Connection unavailable and no saved copy exists.', { status: 503, headers });
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL).catch(() => undefined)));
   self.skipWaiting();
@@ -53,9 +67,18 @@ self.addEventListener('message', (event) => {
 });
 
 async function networkFirst(request) {
-  const cache = await caches.open(CACHE_NAME);
+  let cache;
+  try {
+    cache = await caches.open(CACHE_NAME);
+  } catch {
+    try {
+      return await fetch(request);
+    } catch {
+      return unavailableResponse(request);
+    }
+  }
   const network = fetch(request).then((response) => {
-    if (response.ok) cache.put(request, response.clone());
+    if (response.ok) cache.put(request, response.clone()).catch(() => undefined);
     return response;
   });
   network.catch(() => undefined); // if the timeout below wins, don't leave this as an unhandled rejection
@@ -66,11 +89,22 @@ async function networkFirst(request) {
       new Promise((_, reject) => setTimeout(() => reject(new Error('slow network')), NETWORK_TIMEOUT_MS))
     ]);
   } catch {
-    const cached = await cache.match(request)
-      // Any app route (/cashier-portal, /login, ...) is the same SPA shell.
-      || (request.mode === 'navigate' ? (await cache.match('/index.html') || await cache.match('/')) : undefined);
+    let cached;
+    try {
+      cached = await cache.match(request)
+        // Any app route (/cashier-portal, /login, ...) is the same SPA shell.
+        || (request.mode === 'navigate' ? (await cache.match('/index.html') || await cache.match('/')) : undefined);
+    } catch {
+      // Continue with the network result if this device cannot read its cache.
+    }
     if (cached) return cached;
-    return network; // nothing saved to fall back on: keep waiting for the real response
+    // Keep waiting for the original request after a slow-network timeout, but
+    // never let an offline rejection escape respondWith() as a failed FetchEvent.
+    try {
+      return await network;
+    } catch {
+      return unavailableResponse(request);
+    }
   }
 }
 
@@ -88,9 +122,9 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(event.request);
         if (cached) return cached;
         const response = await fetch(event.request);
-        if (response.ok) cache.put(event.request, response.clone());
+        if (response.ok) cache.put(event.request, response.clone()).catch(() => undefined);
         return response;
-      })
+      }).catch(() => unavailableResponse(event.request))
     );
     return;
   }
