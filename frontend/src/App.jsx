@@ -12,12 +12,12 @@ import ChatWidget from '@/components/ChatWidget';
 import CountryGate from '@/components/CountryGate';
 import ScrollToTop from '@/components/ScrollToTop';
 import HiddenDecoyLinks from '@/components/security/HiddenDecoyLinks';
-import { getCachedAuthUserId, getCachedIdentity, isInstalledApp } from '@/services/posOfflineCache';
+import { getCachedAuthUserId, getCachedIdentity } from '@/services/posOfflineCache';
 
 // Reopen an installed app in the last verified user's workspace instead of
 // briefly showing the public landing page or login screen. The cached role is
 // only used for routing; the portal guard still controls access.
-const INSTALLED_START_ROUTES = {
+const CACHED_WORKSPACE_ROUTES = {
   admin: '/admin-portal',
   manager: '/manager-portal',
   cashier: '/cashier-portal',
@@ -27,14 +27,13 @@ const INSTALLED_START_ROUTES = {
 };
 
 const getSavedWorkspaceStartRoute = () => {
-  // Regular online browser visits keep the public landing page. If this
-  // device is offline, a previously signed-in browser tab can also reopen the
-  // cached workspace directly, whether or not it was installed as a PWA.
-  if (navigator.onLine && !isInstalledApp()) return null;
+  // A phone can stay connected to Wi-Fi while its internet connection is
+  // down, so navigator.onLine is not a reliable reason to show the landing
+  // page. A previously verified account should reopen its saved workspace.
   const identity = getCachedIdentity();
   const storedUserId = getCachedAuthUserId();
   if (!identity?.userId || (storedUserId && storedUserId !== identity.userId)) return null;
-  return INSTALLED_START_ROUTES[identity.role] || null;
+  return CACHED_WORKSPACE_ROUTES[identity.role] || null;
 };
 
 const getLocalLandingRoute = () => {

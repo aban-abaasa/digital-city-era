@@ -13,6 +13,7 @@ import useIsPhone from '../hooks/useIsPhone';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { publishPhoneChrome, clearPhoneChrome, usePhoneFullPage, setPhoneFullPage } from '../utils/phoneChrome';
 import { HeaderTabsSlot } from './PortalHeaderSlot';
+import { getCachedIdentity } from '../services/posOfflineCache';
 
 /**
  * The one header every Supermartkera portal shares — same layout as
@@ -69,7 +70,7 @@ const PortalHeader = ({
   const { accessiblePortals, currentPortal, pageMeta } = usePortalAccess();
   const business = useSupermarketBranding();
   const hasBusiness = showBusiness && !business.loading && Boolean(business.supermarketId);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => getCachedIdentity()?.email || '');
   const [avatarUrl, setAvatarUrl] = useState(avatarUrlProp);
   const [showMenu, setShowMenu] = useState(false);
   const menuRef = useRef(null);
@@ -80,6 +81,11 @@ const PortalHeader = ({
 
   useEffect(() => {
     let active = true;
+    const cachedIdentity = getCachedIdentity();
+    if (cachedIdentity || !navigator.onLine) {
+      setEmail(cachedIdentity?.email || '');
+      return () => { active = false; };
+    }
     (async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();

@@ -15,6 +15,15 @@ import orderService from '../services/orderService';
 import cartService from '../services/cartService';
 import { formatMoney } from '../utils/money';
 import { supabase } from '../services/supabase';
+import { loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
+
+const withRequestTimeout = (request, timeoutMs) => new Promise((resolve, reject) => {
+  const timeout = window.setTimeout(() => reject(new Error('Product refresh timed out. Showing saved products.')), timeoutMs);
+  Promise.resolve().then(request).then(
+    (value) => { window.clearTimeout(timeout); resolve(value); },
+    (error) => { window.clearTimeout(timeout); reject(error); }
+  );
+});
 
 const CustomerDelivery = () => {
   // State management
@@ -29,7 +38,7 @@ const CustomerDelivery = () => {
   const [showFilters, setShowFilters] = useState(false);
   const [priceRange, setPriceRange] = useState([0, 2000]);
   const [selectedRating, setSelectedRating] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => navigator.onLine);
   const [taxIncluded, setTaxIncluded] = useState(true);
   const [wishlist, setWishlist] = useState(new Set());
   const [categories, setCategories] = useState([]);
@@ -48,6 +57,7 @@ const CustomerDelivery = () => {
   useEffect(() => {
     const storeIds = [...new Set(cart.map((item) => item.supermarket_id).filter(Boolean))];
     if (storeIds.length !== 1) { setTaxIncluded(true); return undefined; }
+    if (!navigator.onLine) { setTaxIncluded(true); return undefined; }
     let active = true;
     supabase.from('supermarkets').select('tax_included').eq('id', storeIds[0]).maybeSingle()
       .then(({ data }) => { if (active) setTaxIncluded(data?.tax_included !== false); });
@@ -57,19 +67,50 @@ const CustomerDelivery = () => {
   // Load products and categories from API
   useEffect(() => {
     const loadData = async () => {
-      setLoading(true);
+      setLoading(navigator.onLine);
+      const cached = await loadPortalSnapshot('customer', 'public', 'delivery-catalog');
+      const cachedProducts = Array.isArray(cached?.value?.products) ? cached.value.products : null;
+      const cachedCategories = Array.isArray(cached?.value?.categories) ? cached.value.categories : [];
+      if (cachedProducts) {
+        setProducts(cachedProducts);
+        setFilteredProducts(cachedProducts);
+        setCategories(cachedCategories);
+        setLoading(false);
+      }
+
+      if (!navigator.onLine) {
+        setCart(await cartService.getCart());
+        setError(cachedProducts ? null : 'Products are not saved on this device yet. Reconnect once to save them for offline viewing.');
+        setLoading(false);
+        return;
+      }
+
+      if (!cachedProducts) setLoading(true);
       setError(null);
       
       try {
         // Load products and categories in parallel
-        const [productsResponse, categoriesResponse] = await Promise.all([
-          productService.getProducts({ limit: 50 }),
-          productService.getCategories()
-        ]);
+        const [productsResponse, categoriesResponse] = await withRequestTimeout(
+          () => Promise.all([
+            productService.getProducts({ limit: 50 }),
+            productService.getCategories()
+          ]),
+          2000
+        );
         
-        setProducts(productsResponse.products || []);
-        setFilteredProducts(productsResponse.products || []);
-        setCategories(categoriesResponse.categories || []);
+        const loadedProducts = productsResponse.products || [];
+        const loadedCategories = Array.isArray(categoriesResponse)
+          ? categoriesResponse
+          : categoriesResponse.categories || [];
+        setProducts(loadedProducts);
+        setFilteredProducts(loadedProducts);
+        setCategories(loadedCategories);
+        if (loadedProducts.length > 0) {
+          await savePortalSnapshot('customer', 'public', 'delivery-catalog', {
+            products: loadedProducts,
+            categories: loadedCategories
+          });
+        }
         
         // If no products from API, use mock data
         if (!productsResponse.products || productsResponse.products.length === 0) {
@@ -368,6 +409,10 @@ const CustomerDelivery = () => {
         
       } catch (err) {
         console.error('Error loading data:', err);
+        if (cachedProducts) {
+          setError(null);
+          return;
+        }
         setError('Failed to load products. Please try again later.');
         toast.error('Failed to load products. Please try again later.');
         
@@ -764,6 +809,10 @@ const CustomerDelivery = () => {
 
   // Handle order submission
   const handleOrderSubmit = async (orderData) => {
+    if (!navigator.onLine) {
+      toast.error('You are offline. Reconnect before placing a delivery order.');
+      return;
+    }
     let createdOrder = null;
     let checkoutCompleted = false;
     try {
@@ -1037,6 +1086,9 @@ const CustomerDelivery = () => {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+        {error && !products.length && (
+          <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{error}</p>
+        )}
         {/* Search and Filters */}
         <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-xl p-6 mb-8 animate-slideInFromRight">
           {/* Main Search Bar */}

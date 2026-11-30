@@ -31,10 +31,10 @@ const AdminProtectedRoute = ({ children }) => {
       return true;
     };
 
-    // The cached admin identity is written only after a successful online
-    // verification and cleared on sign-out. Use it immediately while offline
-    // rather than waiting for Supabase to attempt a token refresh.
-    if (!navigator.onLine && allowCachedAdmin()) {
+    // The cached admin identity is written only after online verification and
+    // cleared on sign-out. It is enough to open the saved workspace; data
+    // reads can then use their local snapshots without blocking on auth calls.
+    if (allowCachedAdmin()) {
       setLoading(false);
       return;
     }

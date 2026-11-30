@@ -4,6 +4,8 @@ import { FiShield, FiBriefcase, FiCreditCard, FiShoppingBag, FiTruck } from 'rea
 import { ROLE_LEVEL } from '../components/RoleProtectedRoute';
 import { getSupplierAccess } from '../utils/supplierAccess';
 import { getCachedIdentity, loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
+import { supabaseConfig } from '../services/supabase';
+import { getLocalStaffSession } from '../services/localBusinessStaffService';
 
 // Same ladder as RoleProtectedRoute/role_level() in the database:
 // customer < cashier < manager < admin. Each entry's `level` decides who
@@ -48,16 +50,36 @@ export const usePortalAccess = () => {
 
   useEffect(() => {
     let active = true;
-    const refreshPortalAccess = async () => {
+    const refreshPortalAccess = async (forceCloudRefresh = false) => {
+      if (supabaseConfig.localBusinessServer) {
+        const localUser = getLocalStaffSession()?.user;
+        const localRole = ['owner', 'admin'].includes(localUser?.localRole?.toLowerCase())
+          ? 'admin'
+          : localUser?.role?.toLowerCase() || null;
+        if (localRole) setRole(localRole);
+        if (localRole === 'supplier' || (supabaseConfig.supplierCompanyId && localRole === 'admin')) {
+          setSupplierAccess({ role: localRole, canSupply: true, isSetUp: true });
+        }
+        return;
+      }
+
       const identity = getCachedIdentity();
-      if (!navigator.onLine) {
-        if (identity?.role) setRole(identity.role);
-        if (identity?.userId) {
+      if (identity?.role) {
+        setRole(identity.role);
+        if (identity.role === 'supplier') {
+          setSupplierAccess({ role: identity.role, canSupply: true, isSetUp: true });
+        }
+        if (identity.userId) {
           const cached = await loadPortalSnapshot('supplier', identity.userId, 'access');
           if (active && cached?.value) {
             setSupplierAccess({ ...cached.value, role: identity.role || cached.value.role });
           }
         }
+        // Portal navigation uses the verified role and supplier permissions
+        // already saved on this device. Avoid a cloud lookup on every switch.
+        if (!forceCloudRefresh) return;
+      }
+      if (!navigator.onLine) {
         return;
       }
       try {
@@ -86,14 +108,16 @@ export const usePortalAccess = () => {
       }
     };
     refreshPortalAccess();
-    window.addEventListener('online', refreshPortalAccess);
-    window.addEventListener('offline', refreshPortalAccess);
-    window.addEventListener('supplier-access-refresh', refreshPortalAccess);
+    const refreshSupplierAccess = () => refreshPortalAccess(true);
+    const restoreCachedAccess = () => refreshPortalAccess(false);
+    window.addEventListener('online', refreshSupplierAccess);
+    window.addEventListener('offline', restoreCachedAccess);
+    window.addEventListener('supplier-access-refresh', refreshSupplierAccess);
     return () => {
       active = false;
-      window.removeEventListener('online', refreshPortalAccess);
-      window.removeEventListener('offline', refreshPortalAccess);
-      window.removeEventListener('supplier-access-refresh', refreshPortalAccess);
+      window.removeEventListener('online', refreshSupplierAccess);
+      window.removeEventListener('offline', restoreCachedAccess);
+      window.removeEventListener('supplier-access-refresh', refreshSupplierAccess);
     };
   }, []);
 

@@ -1,53 +1,88 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FiAlertTriangle, FiPackage, FiRefreshCw, FiSearch, FiTrendingUp, FiTruck } from 'react-icons/fi';
 import { supabase, supabaseConfig } from '../services/supabase';
-import { getCachedIdentity, isNetworkFailure, loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
+import { getCachedIdentity, loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
 
 const number = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
 const formatCount = (value) => number(value).toLocaleString(undefined, { maximumFractionDigits: 1 });
 const formatCurrency = (value) => `UGX ${number(value).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const withRequestTimeout = (request, timeoutMs) => new Promise((resolve, reject) => {
+  const timeout = window.setTimeout(() => reject(new Error('Inventory refresh timed out. Showing saved data.')), timeoutMs);
+  Promise.resolve().then(request).then(
+    (value) => { window.clearTimeout(timeout); resolve(value); },
+    (error) => { window.clearTimeout(timeout); reject(error); }
+  );
+});
 
 const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
   const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => navigator.onLine);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setLoading(navigator.onLine);
     setError('');
+    const identity = getCachedIdentity();
+    const snapshotOwnerId = supabaseConfig.localBusinessServer
+      ? supabaseConfig.supplierCompanyId || supabaseConfig.businessId
+      : identity?.userId;
+    const snapshotPortal = supabaseConfig.localBusinessServer ? 'supplier-local' : 'supplier';
+    const cached = snapshotOwnerId
+      ? await loadPortalSnapshot(snapshotPortal, snapshotOwnerId, 'store-inventory')
+      : null;
+    if (cached?.value) {
+      setResult(cached.value);
+      setLastSyncedAt(cached.value.syncedAt || cached.savedAt || null);
+    }
+
+    // Offline launches use the copy saved on this device. Do not query
+    // Supabase or the local server while the device reports offline.
+    if (!navigator.onLine) {
+      if (cached?.value) {
+        setError('');
+      } else {
+        setResult(null);
+        setLastSyncedAt(null);
+        setError('No saved supplied inventory is available on this device yet. Open this panel while connected once to save it for offline use.');
+      }
+      setLoading(false);
+      return;
+    }
+
     if (supabaseConfig.localBusinessServer) {
       try {
-        const { data, error: localError } = await supabase.rpc('business_local_get_supplier_inventory');
+        const { data, error: localError } = await withRequestTimeout(
+          () => supabase.rpc('business_local_get_supplier_inventory'),
+          1500
+        );
         if (localError) throw localError;
         if (!data?.success) throw new Error(data?.error || 'Could not load saved supplier inventory.');
-        setResult(data.snapshot || { enabled: false, products: [] });
+        const next = { ...(data.snapshot || { enabled: false, products: [] }), syncedAt: data.syncedAt || null };
+        setResult(next);
         setLastSyncedAt(data.syncedAt || null);
+        if (snapshotOwnerId) {
+          await savePortalSnapshot(snapshotPortal, snapshotOwnerId, 'store-inventory', next);
+        }
       } catch (localError) {
         console.error('[SupplierStoreInventory] Could not load the local supplier snapshot:', localError);
-        setResult(null);
-        setError(localError.message || 'Could not load saved supplier inventory.');
+        if (cached?.value) {
+          setError('');
+        } else {
+          setResult(null);
+          setError(localError.message || 'Could not load saved supplier inventory.');
+        }
       } finally {
         setLoading(false);
       }
       return;
     }
-    const identity = getCachedIdentity();
-    if (!navigator.onLine) {
-      const cached = identity?.userId
-        ? await loadPortalSnapshot('supplier', identity.userId, 'store-inventory')
-        : null;
-      if (cached?.value) setResult(cached.value);
-      else {
-        setResult(null);
-        setError('No saved supplied inventory is available on this device yet.');
-      }
-      setLoading(false);
-      return;
-    }
     try {
-      const { data, error: rpcError } = await supabase.rpc('get_supplier_store_inventory_v1');
+      const { data, error: rpcError } = await withRequestTimeout(
+        () => supabase.rpc('get_supplier_store_inventory_v1'),
+        1500
+      );
       if (rpcError) throw rpcError;
       const next = data || { enabled: false, products: [] };
       setResult(next);
@@ -57,9 +92,6 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
       }
     } catch (loadError) {
       console.error('[SupplierStoreInventory] Could not load store stock:', loadError);
-      const cached = isNetworkFailure(loadError) && identity?.userId
-        ? await loadPortalSnapshot('supplier', identity.userId, 'store-inventory')
-        : null;
       if (cached?.value) setResult(cached.value);
       else {
         setError(loadError.message || 'Could not load store stock.');
@@ -73,15 +105,19 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
   useEffect(() => {
     load();
     const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') load();
+      if (navigator.onLine && document.visibilityState === 'visible') load();
     };
     const interval = window.setInterval(refreshWhenVisible, 30_000);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener('online', load);
+    window.addEventListener('offline', load);
     return () => {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener('online', load);
+      window.removeEventListener('offline', load);
     };
   }, [load]);
 
@@ -96,8 +132,9 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
   const deliveryItems = products.filter((item) => number(item.suggested_delivery_quantity) > 0);
 
   if (loading && !result) {
-    if (compact) return <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm"><FiRefreshCw className="mr-2 inline animate-spin" /> Loading supplied inventory activity…</div>;
-    return <div className="flex min-h-64 items-center justify-center gap-3 text-slate-600"><FiRefreshCw className="animate-spin" /> Loading store stock…</div>;
+    const loadingLabel = navigator.onLine ? 'Loading' : 'Opening saved';
+    if (compact) return <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600 shadow-sm"><FiRefreshCw className="mr-2 inline animate-spin" /> {loadingLabel} supplied inventory activity…</div>;
+    return <div className="flex min-h-64 items-center justify-center gap-3 text-slate-600"><FiRefreshCw className="animate-spin" /> {loadingLabel} store stock…</div>;
   }
 
   if (error) {

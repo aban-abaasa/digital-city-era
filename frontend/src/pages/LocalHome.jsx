@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { FiChevronRight, FiLogOut, FiMonitor, FiPackage, FiServer, FiShoppingCart, FiTrendingUp, FiUsers } from 'react-icons/fi';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, supabaseConfig } from '../services/supabase';
+import { getLocalStaffSession } from '../services/localBusinessStaffService';
 import useSupermarketBranding from '../hooks/useSupermarketBranding';
 import './BusinessLocalServerSetup.css';
 
@@ -25,7 +26,8 @@ const Tile = ({ to, icon: Icon, title, text, tag }) => (
 );
 
 const LocalHome = () => {
-  const { user, logout } = useAuth();
+  const { user: authUser, logout, loading: authLoading } = useAuth();
+  const user = authUser || getLocalStaffSession()?.user || null;
   const branding = useSupermarketBranding();
   const navigate = useNavigate();
   const [catalogCount, setCatalogCount] = useState(undefined); // undefined = loading, null = could not read
@@ -33,15 +35,45 @@ const LocalHome = () => {
   useEffect(() => {
     if (!supabaseConfig.localBusinessServer || !user || supabaseConfig.businessType === 'supplier_company') return undefined;
     let cancelled = false;
-    supabase
-      .from('business_local_catalog')
-      .select('product_id', { count: 'exact', head: true })
-      .eq('is_active', true)
-      .then(({ count, error }) => { if (!cancelled) setCatalogCount(error ? null : count ?? 0); });
-    return () => { cancelled = true; };
-  }, [user]);
+    let requestTimeout = null;
+    const loadCatalogCount = () => {
+      if (!navigator.onLine) {
+        setCatalogCount((current) => current === undefined ? null : current);
+        return;
+      }
+      window.clearTimeout(requestTimeout);
+      requestTimeout = window.setTimeout(() => {
+        if (!cancelled) setCatalogCount((current) => current === undefined ? null : current);
+      }, 1500);
+      Promise.resolve(supabase
+        .from('business_local_catalog')
+        .select('product_id', { count: 'exact', head: true })
+        .eq('is_active', true))
+        .then(({ count, error }) => {
+          window.clearTimeout(requestTimeout);
+          if (!cancelled && navigator.onLine) setCatalogCount(error ? null : count ?? 0);
+        })
+        .catch(() => {
+          window.clearTimeout(requestTimeout);
+          if (!cancelled) setCatalogCount((current) => current === undefined ? null : current);
+        });
+    };
+    const markCatalogUnavailable = () => {
+      setCatalogCount((current) => current === undefined ? null : current);
+    };
+    loadCatalogCount();
+    window.addEventListener('online', loadCatalogCount);
+    window.addEventListener('offline', markCatalogUnavailable);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(requestTimeout);
+      window.removeEventListener('online', loadCatalogCount);
+      window.removeEventListener('offline', markCatalogUnavailable);
+    };
+  }, [user?.id, user?.role]);
 
   if (!supabaseConfig.localBusinessServer) return <Navigate to="/" replace />;
+  if (!user && authLoading) return <div className="bls-page"><div className="bls is-wide"><p className="bls-sub">Opening this device's saved session…</p></div></div>;
   if (!user) return <Navigate to="/local-staff-login" replace />;
 
   const isLite = supabaseConfig.localServerEdition === 'lite';

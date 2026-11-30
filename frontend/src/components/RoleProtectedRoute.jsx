@@ -103,10 +103,11 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         cachedIdentityMatchesSession = Boolean(
           cachedIdentity?.userId && (!storedUserId || storedUserId === cachedIdentity.userId)
         );
-        // The role was verified online and saved on this device. When the
-        // device reports offline, use it immediately so Supabase token refresh
-        // cannot hold the offline workspace behind a spinner.
-        if (!navigator.onLine && cachedIdentityMatchesSession && cachedIdentity.role) {
+        // This identity was verified online and is tied to the Supabase
+        // session on this device. Use it for navigation immediately; phones
+        // can report online while Wi-Fi has no internet, and role switching
+        // should not wait for an auth refresh or a users-table lookup.
+        if (cachedIdentityMatchesSession && cachedIdentity.role) {
           if (!active) return;
           finishWithDecision(true, cachedIdentity.role);
           return;
@@ -241,7 +242,9 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         (typeof minLevel === 'number' && (ROLE_LEVEL[resolvedRole] ?? -1) >= minLevel) ||
         (exactRoles && exactRoles.includes(resolvedRole)) ||
         (allowSupplierTeam && supplierTeamMember) ||
-        (supabaseConfig.localBusinessServer && location.pathname === '/local-staff' && ['owner', 'admin'].includes(localRole))
+        (supabaseConfig.localBusinessServer && location.pathname === '/local-staff' && ['owner', 'admin'].includes(localRole)) ||
+        (supabaseConfig.localBusinessServer && location.pathname === '/supplier-local-inventory'
+          && Boolean(supabaseConfig.supplierCompanyId) && ['owner', 'admin'].includes(localRole))
       );
       console.log('[ROLE-GUARD] isAuthenticated=', isAuthenticated, 'resolvedRole=', resolvedRole, 'minLevel=', minLevel, 'exactRoles=', exactRoles, 'isAllowed=', isAllowed);
 
