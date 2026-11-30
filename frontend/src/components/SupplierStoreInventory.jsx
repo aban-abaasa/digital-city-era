@@ -52,9 +52,22 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    const interval = window.setInterval(refreshWhenVisible, 30_000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('focus', refreshWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('focus', refreshWhenVisible);
+    };
+  }, [load]);
 
-  const products = Array.isArray(result?.products) ? result.products : [];
+  const products = useMemo(() => (Array.isArray(result?.products) ? result.products : []), [result?.products]);
   const visibleProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return products;
@@ -82,12 +95,12 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
   }
 
   if (!result?.enabled) {
-    if (compact) return <div className="rounded-2xl border border-indigo-100 bg-white p-5 shadow-sm"><h2 className="font-bold text-slate-900">Supplied inventory tracking</h2><p className="mt-2 text-sm text-slate-600">No shared products are available yet. Ask the store to link products to your supplier account and check that sharing has not been turned off.</p></div>;
+    if (compact) return <div className="rounded-2xl border border-indigo-100 bg-white p-5 shadow-sm"><h2 className="font-bold text-slate-900">Supplied inventory tracking</h2><p className="mt-2 text-sm text-slate-600">No products are visible yet. Ask the store to assign products to your supplier account and confirm stock sharing is enabled in Store settings. Sharing stays on unless an admin turns it off.</p></div>;
     return (
       <div className="rounded-2xl border border-indigo-100 bg-white p-8 text-center shadow-sm">
         <FiPackage className="mx-auto h-10 w-10 text-indigo-500" />
         <h2 className="mt-3 text-xl font-bold text-slate-900">Store stock and sales</h2>
-        <p className="mx-auto mt-2 max-w-xl text-sm text-slate-600">No shared products are available yet. Sharing is enabled by default; ask the store to link products to your supplier account and check that sharing has not been turned off.</p>
+        <p className="mx-auto mt-2 max-w-xl text-sm text-slate-600">No products are visible yet. Ask the store to assign products to your supplier account and confirm stock sharing is enabled in Store settings. Sharing stays on unless an admin turns it off.</p>
         <button type="button" onClick={load} className="mt-5 inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FiRefreshCw /> Refresh</button>
       </div>
     );
@@ -103,7 +116,7 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
         <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div>
             <h2 className="font-bold text-slate-900">Store stock and sales</h2>
-            <p className="mt-1 text-sm text-slate-600">Stock levels and recent sales for your linked products, within each store’s sharing limit.</p>
+            <p className="mt-1 text-sm text-slate-600">Stock and sales refresh automatically while this page is open, within each store’s sharing limit.</p>
           </div>
           {onViewAll && <button type="button" onClick={onViewAll} className="self-start rounded-lg border border-indigo-200 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">Open Supply tracker</button>}
         </div>
@@ -137,7 +150,7 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
         <div>
           <p className="text-sm font-semibold text-indigo-100">Delivery planning</p>
           <h2 className="mt-1 text-2xl font-bold">Store stock and sales</h2>
-          <p className="mt-1 text-sm text-indigo-100">Live stock for your linked products, shared by each store’s admin.</p>
+          <p className="mt-1 text-sm text-indigo-100">Stock and sales refresh automatically every 30 seconds. Each store admin controls sharing.</p>
         </div>
         <button type="button" onClick={load} disabled={loading} className="inline-flex items-center justify-center gap-2 self-start rounded-lg bg-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/25 disabled:opacity-60 sm:self-auto"><FiRefreshCw className={loading ? 'animate-spin' : ''} /> Refresh</button>
       </div>
@@ -236,13 +249,13 @@ const SupplierStoreInventory = ({ compact = false, onViewAll = null }) => {
   );
 };
 
-const Metric = ({ icon: Icon, label, value, tone = 'indigo' }) => {
+const Metric = ({ icon, label, value, tone = 'indigo' }) => {
   const tones = {
     indigo: 'bg-indigo-50 text-indigo-700',
     amber: 'bg-amber-50 text-amber-700',
     green: 'bg-emerald-50 text-emerald-700'
   };
-  return <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><span className={`grid h-11 w-11 place-items-center rounded-xl ${tones[tone]}`}><Icon /></span><div><p className="text-sm text-slate-500">{label}</p><p className="text-2xl font-bold text-slate-900">{value}</p></div></div>;
+  return <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><span className={`grid h-11 w-11 place-items-center rounded-xl ${tones[tone]}`}>{React.createElement(icon)}</span><div><p className="text-sm text-slate-500">{label}</p><p className="text-2xl font-bold text-slate-900">{value}</p></div></div>;
 };
 
 const MiniMetric = ({ label, value }) => (

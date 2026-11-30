@@ -13,6 +13,7 @@ const LocationPickerMap = lazy(() => import('../../vendor/mybodaguy/components/L
 const LOGO_MAX_MB = 2;
 const BACKGROUND_MAX_MB = 3;
 const EMPTY_FORM = { name: '', location: '', phone: '', address: '' };
+const supplierInventorySharingEnabled = (value) => value !== false && value !== 'false';
 const OFFLINE_INSTALLERS = [
   { href: '/downloads/business-local-server-2gb-ram-lite-20gb-disk.zip', title: '2 GB Lite · 20 GB disk', detail: 'Cash sales, local products and stock' },
   { href: '/downloads/business-local-server-2gb-ram-lite-40gb-disk.zip', title: '2 GB Lite · 40 GB disk', detail: 'Lite features with more disk space' },
@@ -196,13 +197,14 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
 
   const saveSupplierInventorySettings = async ({ enabled, mode, limit, message }) => {
     setBusy('supplier-visibility');
+    const sharingEnabled = supplierInventorySharingEnabled(enabled);
     try {
       const metadata = store?.metadata && typeof store.metadata === 'object' && !Array.isArray(store.metadata)
         ? store.metadata
         : {};
       const { error } = await supabase.rpc('set_supplier_store_inventory_visibility_v1', {
         p_supermarket_id: supermarketId,
-        p_enabled: enabled,
+        p_enabled: sharingEnabled,
         p_visibility_mode: mode,
         p_inventory_limit: Number(limit)
       });
@@ -211,7 +213,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
         ...current,
         metadata: {
           ...metadata,
-          supplier_inventory_visibility: enabled,
+          supplier_inventory_visibility: sharingEnabled,
           supplier_inventory_visibility_mode: mode,
           supplier_inventory_limit: Number(limit)
         },
@@ -219,7 +221,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
       }));
       setSupplierLimitDraft(String(limit));
       if (onSaved) onSaved();
-      say('supplier-visibility', message || (enabled ? 'Supplier visibility enabled' : 'Supplier visibility disabled'));
+      say('supplier-visibility', message || (sharingEnabled ? 'Supplier visibility enabled' : 'Supplier visibility disabled'));
     } catch (err) {
       say('supplier-visibility', err.message || 'Could not save', 'bad');
     } finally {
@@ -277,7 +279,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
     return {
       // Sharing starts enabled for stores that have not saved this setting yet.
       // An explicit false remains an admin opt-out.
-      enabled: metadata.supplier_inventory_visibility !== false,
+      enabled: supplierInventorySharingEnabled(metadata.supplier_inventory_visibility),
       mode: metadata.supplier_inventory_visibility_mode === 'limited' ? 'limited' : 'full',
       limit: metadata.supplier_inventory_limit ?? 5
     };
@@ -544,7 +546,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
             </div>
             <Switch
               label="Share store stock and sales with linked suppliers"
-              checked={store?.metadata?.supplier_inventory_visibility !== false}
+              checked={supplierInventorySharingEnabled(store?.metadata?.supplier_inventory_visibility)}
               disabled={Boolean(busy)}
               onChange={setSupplierInventoryVisibility}
             />

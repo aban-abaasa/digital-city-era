@@ -383,7 +383,7 @@ BEGIN
     ) inventory ON TRUE
     WHERE supplier.id = ANY(v_supplier_ids)
       AND product.supermarket_id IS NOT NULL
-      AND store.metadata->'supplier_inventory_visibility' = 'true'::JSONB
+      AND COALESCE(store.metadata->>'supplier_inventory_visibility', 'true') <> 'false'
   ), visible AS (
     SELECT * FROM tracked
     WHERE visibility_mode = 'full' OR current_stock <= visibility_limit

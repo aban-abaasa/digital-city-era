@@ -8,6 +8,24 @@
 ALTER TABLE public.supermarkets
   ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::JSONB;
 
+-- Ensure each supplier account has the suppliers row referenced by
+-- products.supplier_id, so admins can assign store products to the account.
+INSERT INTO public.suppliers (user_id, company_name)
+SELECT u.id,
+       COALESCE(
+         NULLIF(to_jsonb(u)->>'company_name', ''),
+         NULLIF(to_jsonb(u)->>'full_name', ''),
+         NULLIF(to_jsonb(u)->>'username', ''),
+         'Supplier'
+       )
+FROM public.users u
+WHERE u.role::TEXT = 'supplier'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM public.suppliers s
+    WHERE s.user_id = u.id
+  );
+
 DROP FUNCTION IF EXISTS public.set_supplier_store_inventory_visibility_v1(UUID, BOOLEAN);
 
 CREATE OR REPLACE FUNCTION public.set_supplier_store_inventory_visibility_v1(
@@ -54,7 +72,8 @@ BEGIN
   UPDATE public.supermarkets s
   SET metadata = COALESCE(s.metadata, '{}'::JSONB)
         || jsonb_build_object(
-          'supplier_inventory_visibility', COALESCE(p_enabled, FALSE),
+          -- Sharing is on unless an admin explicitly opts out.
+          'supplier_inventory_visibility', COALESCE(p_enabled, TRUE),
           'supplier_inventory_visibility_mode', p_visibility_mode,
           'supplier_inventory_limit', p_inventory_limit
         ),
@@ -76,7 +95,7 @@ BEGIN
     RAISE EXCEPTION 'This admin account is not assigned to that store';
   END IF;
 
-  RETURN COALESCE(p_enabled, FALSE);
+  RETURN COALESCE(p_enabled, TRUE);
 END;
 $$;
 
@@ -284,7 +303,9 @@ BEGIN
     ) inv ON TRUE
     WHERE s.id = ANY(v_supplier_ids)
       AND p.supermarket_id IS NOT NULL
-      AND m.metadata->'supplier_inventory_visibility' = 'true'::JSONB
+      -- Treat a missing preference as enabled. Only an explicit admin opt-out
+      -- hides the store's linked products from this supplier.
+      AND COALESCE(m.metadata->>'supplier_inventory_visibility', 'true') <> 'false'
   ), visible AS (
     SELECT *
     FROM tracked
@@ -336,7 +357,7 @@ BEGIN
   ), metrics AS (
     SELECT
       p.*,
-      r.units_reduced_30d,
+      COALESCE(r.units_reduced_30d, 0)::NUMERIC AS units_reduced_30d,
       COALESCE(s.units_sold_7d, 0)::NUMERIC AS units_sold_7d,
       COALESCE(s.units_sold_30d, 0)::NUMERIC AS units_sold_30d,
       COALESCE(s.sales_30d_ugx, 0)::NUMERIC AS sales_30d_ugx,
@@ -351,7 +372,8 @@ BEGIN
     FROM visible p
     -- USING keeps one product_id in the join result so the following sales
     -- join can safely use product_id again without an ambiguous left column.
-    JOIN reductions r USING (product_id)
+    -- Products remain visible before their first stock reduction as well.
+    LEFT JOIN reductions r USING (product_id)
     LEFT JOIN sales s USING (product_id, supermarket_id)
   )
   SELECT jsonb_build_object(
