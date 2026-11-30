@@ -283,10 +283,10 @@ export function SupplierCatalogTab({ userId, cacheUserId = userId }) {
             style={{ clipPath: 'polygon(0 0, 100% 0, 100% 100%, 88% 88%, 12% 88%, 0 100%)' }}
           >
             <FiStar className="h-5 w-5 fill-current" aria-hidden="true" />
-            <h2 className="text-lg font-bold">Own your supplies</h2>
+            <h2 className="text-lg font-bold">Products</h2>
           </div>
           <p className="text-sm text-gray-500 mt-0.5">
-            List everything you can supply. Supermarkets browse this when reviewing your applications.
+            Add and manage the products you offer.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -311,7 +311,7 @@ export function SupplierCatalogTab({ userId, cacheUserId = userId }) {
           </button>
           <button onClick={openNew}
             className="px-4 py-2 bg-gradient-to-r from-purple-500 to-indigo-500 text-white text-sm font-semibold rounded-xl hover:opacity-90">
-            + Add Item
+            + Add Product
           </button>
         </div>
       </div>

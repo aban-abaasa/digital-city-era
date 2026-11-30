@@ -3279,7 +3279,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
     ...(canUseSupplierTools ? [{ id: 'deliveries', label: 'Deliveries', icon: FiTruck }] : []),
     ...(canUseSupplierTools ? [{ id: 'payments', label: 'Payments', icon: FiDollarSign }] : []),
     ...(canUseSupplierTools ? [{ id: 'confirmations', label: 'Payment Confirmations', icon: FiCheckCircle }] : []),
-    ...(canUseSupplierTools ? [{ id: 'my-catalog', label: 'Own your supplies', icon: FiStar }] : []),
+    ...(canUseSupplierTools ? [{ id: 'my-catalog', label: 'Products', icon: FiStar }] : []),
     ...(canUseSupplierTools ? [{ id: 'farm-produce', label: 'Farm Produce', icon: FiShoppingCart }] : []),
     ...(canUseSupplierTools ? [{ id: 'price-analyst', label: 'Price Analyst', icon: FiTrendingUp }] : []),
     ...(canUseSupplierTools ? [{ id: 'supplier-network', label: 'Global Supplier Network', icon: FiSend }] : []),
