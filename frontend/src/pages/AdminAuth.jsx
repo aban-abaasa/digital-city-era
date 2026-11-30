@@ -12,7 +12,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { saveCachedIdentity } from '../services/posOfflineCache';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
-const STEPS = ['Business type', 'Store details', 'Location', 'Review'];
+const STEPS = ['Business type', 'Store details', 'Supply role', 'Location', 'Review'];
 
 // Every business type reuses the exact same store/product/staff/delivery
 // plumbing — this map only drives copy, placeholders, and the emoji shown in
@@ -210,6 +210,7 @@ export default function AdminAuth() {
     businessType: 'supermarket',
     storeName: '', description: '', storePhone: '', storeEmail: '',
     address: '', city: '', country: 'Uganda',
+    supplyOwnStore: null,
     wholesaleCategories: ['Products'], wholesalePricingMode: 'supplier_price',
     ...readDraft(),
   }));
@@ -389,7 +390,10 @@ export default function AdminAuth() {
     if (step === 1) {
       if (!selectedBusinessProfileId && !form.storeName.trim()) e.storeName = 'Store name is required';
     }
-    if (step === 2) {
+    if (step === 2 && form.supplyOwnStore === null) {
+      e.supplyOwnStore = 'Choose whether you also want to supply this store';
+    }
+    if (step === 3) {
       if (!selectedBusinessProfileId && !form.address.trim()) e.address = 'Street address is required';
       if (!selectedBusinessProfileId && !form.city.trim()) e.city = 'City is required';
     }
@@ -496,15 +500,18 @@ export default function AdminAuth() {
           p_category_key: 'factory',
           p_business_type: 'Factory / Manufacturing',
           p_source_app: 'supermarketa',
-          p_metadata: { supermarket_id: data.supermarket_id, pos_enabled: true, supplier_enabled: true }
+          p_metadata: { supermarket_id: data.supermarket_id, pos_enabled: true, supplier_enabled: form.supplyOwnStore === true }
         });
         if (factoryProfileError) throw factoryProfileError;
         cmmsBusinessProfileId = factoryProfileId;
         await supabase.from('supermarkets').update({ pichin_business_profile_id: cmmsBusinessProfileId }).eq('id', data.supermarket_id);
-        await supabase.rpc('publish_business_as_supplier', {
-          p_business_profile_id: cmmsBusinessProfileId,
-          p_supplier_type: 'factory'
-        });
+        if (form.supplyOwnStore) {
+          const { error: publishError } = await supabase.rpc('publish_business_as_supplier', {
+            p_business_profile_id: cmmsBusinessProfileId,
+            p_supplier_type: 'factory'
+          });
+          if (publishError) throw publishError;
+        }
       }
 
       if (form.businessType === 'wholesale' && data.supermarket_id) {
@@ -528,13 +535,21 @@ export default function AdminAuth() {
       const { error: e1 } = await supabase.from('users').update(userUpdate).eq('auth_id', uid);
       if (e1) await supabase.from('users').update(userUpdate).eq('id', uid);
 
+      if (form.supplyOwnStore) {
+        const { error: supplierSetupError } = await supabase.rpc('activate_store_admin_as_supplier_v1', {
+          p_supermarket_id: data.supermarket_id,
+          p_supplier_business_profile_id: storeAccount.business_profile_id || null,
+        });
+        if (supplierSetupError) throw supplierSetupError;
+      }
+
       if (selectedBusinessProfileId) {
         toast.success(`${form.storeName} is ready. Complete any remaining store details from your portal.`);
         navigate('/admin-portal', { replace: true });
         return;
       }
       clearDraft();
-      setResult(data);
+      setResult({ ...data, selfSupplies: form.supplyOwnStore === true });
       setView('success');
       toast.success(`${form.storeName} is now live! 🎉`);
     } catch (err) {
@@ -697,6 +712,15 @@ export default function AdminAuth() {
               >
                 Open Admin Portal <FiArrowRight />
               </button>
+              {result?.selfSupplies && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/supplier-portal', { replace: true })}
+                  className="w-full py-3 rounded-2xl border border-emerald-300/40 bg-white/10 text-emerald-100 text-sm font-semibold hover:bg-white/15 transition-colors"
+                >
+                  Open Supplier Portal <FiArrowRight className="inline" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => navigate('/ican-wallet')}
@@ -791,6 +815,7 @@ export default function AdminAuth() {
   const stepHeading = [
     'What are you setting up?',
     `Create your ${typeInfo.label.toLowerCase()}`,
+    'Will you also supply this store?',
     'Where is your store?',
     'Review & launch',
   ][step];
@@ -995,6 +1020,38 @@ export default function AdminAuth() {
                 <div className="cl-step-in space-y-4">
                   <div className="mb-2">
                     <h2 ref={headingRef} tabIndex={-1} className={`text-xl font-black outline-none ${UI.title}`}>{stepHeading}</h2>
+                    <p className={`mt-0.5 text-sm ${UI.muted}`}>Choose whether your store account will also supply products to this store. This is optional.</p>
+                  </div>
+                  <div role="radiogroup" aria-label="Will you supply this store?" className="grid gap-3 sm:grid-cols-2">
+                    {[
+                      { value: true, title: 'Yes, I will supply', copy: 'Create my supplier company and enable the Supplier Portal for this account.' },
+                      { value: false, title: 'No, I will not supply', copy: 'Create only my store-admin account. I will not appear in supplier fields.' },
+                    ].map((choice) => (
+                      <button
+                        key={String(choice.value)}
+                        type="button"
+                        role="radio"
+                        aria-checked={form.supplyOwnStore === choice.value}
+                        onClick={() => set('supplyOwnStore', choice.value)}
+                        className={`rounded-2xl border-2 p-4 text-left transition-colors ${
+                          form.supplyOwnStore === choice.value
+                            ? 'border-emerald-400 bg-emerald-50 dark:border-emerald-400/80 dark:bg-emerald-500/10'
+                            : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:border-slate-500'
+                        }`}
+                      >
+                        <span className={`block text-sm font-bold ${UI.title}`}>{choice.title}</span>
+                        <span className={`mt-1 block text-xs leading-relaxed ${UI.muted}`}>{choice.copy}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {errors.supplyOwnStore && <p role="alert" className={ERROR_TEXT}>{errors.supplyOwnStore}</p>}
+                </div>
+              )}
+
+              {step === 3 && (
+                <div className="cl-step-in space-y-4">
+                  <div className="mb-2">
+                    <h2 ref={headingRef} tabIndex={-1} className={`text-xl font-black outline-none ${UI.title}`}>{stepHeading}</h2>
                     <p className={`mt-0.5 text-sm ${UI.muted}`}>Customers and riders use this for deliveries.</p>
                   </div>
 
@@ -1026,7 +1083,7 @@ export default function AdminAuth() {
               )}
 
               {/* ── step 3: review ── */}
-              {step === 3 && (
+              {step === 4 && (
                 <div className="cl-step-in space-y-4">
                   <div className="mb-2">
                     <h2 ref={headingRef} tabIndex={-1} className={`text-xl font-black outline-none ${UI.title}`}>{stepHeading}</h2>
@@ -1053,7 +1110,10 @@ export default function AdminAuth() {
                         <Row label="Default order price" value={form.wholesalePricingMode === 'admin_price' ? 'Admin-set price' : 'Supplier price'} />
                       </>}
                     </ReviewBlock>
-                    <ReviewBlock title="Location" onEdit={() => setStep(2)}>
+                    <ReviewBlock title="Supplier role" onEdit={() => setStep(2)}>
+                      <Row label="Supply this store" value={form.supplyOwnStore ? 'Yes — Supplier Portal enabled' : 'No — store admin only'} />
+                    </ReviewBlock>
+                    <ReviewBlock title="Location" onEdit={() => setStep(3)}>
                       <Row label="Address" value={[form.address, form.city, form.country].filter(Boolean).join(', ')} />
                     </ReviewBlock>
                   </div>

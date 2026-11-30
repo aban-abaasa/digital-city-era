@@ -19,6 +19,7 @@ export default function SupermarketOnboarding() {
     storePhone: '', storeEmail: '',
     address: '', city: '', country: 'Uganda',
     latitude: null, longitude: null,
+    supplyOwnStore: null,
     accountMode: 'new', existingBusinessProfileId: '',
   });
   const [locating, setLocating] = useState(false);
@@ -103,14 +104,22 @@ export default function SupermarketOnboarding() {
       if (accountError) throw accountError;
       if (!accountData?.success) throw new Error(accountData?.error || 'Business account setup failed');
 
-      if (['wholesale', 'hardware', 'factory'].includes(form.businessType)) {
-        await supabase.rpc('publish_business_as_supplier', {
-          p_business_profile_id: accountData.business_profile_id,
-          p_supplier_type: form.businessType
+      if (form.supplyOwnStore) {
+        const { error: supplierSetupError } = await supabase.rpc('activate_store_admin_as_supplier_v1', {
+          p_supermarket_id: data.supermarket_id,
+          p_supplier_business_profile_id: accountData.business_profile_id || null,
         });
+        if (supplierSetupError) throw supplierSetupError;
+        if (['wholesale', 'hardware', 'factory'].includes(form.businessType)) {
+          const { error: publishError } = await supabase.rpc('publish_business_as_supplier', {
+            p_business_profile_id: accountData.business_profile_id,
+            p_supplier_type: form.businessType
+          });
+          if (publishError) throw publishError;
+        }
       }
 
-      setResult({ ...data, ...accountData, pichin_business_profile_id: accountData.business_profile_id });
+      setResult({ ...data, ...accountData, selfSupplies: form.supplyOwnStore === true, pichin_business_profile_id: accountData.business_profile_id });
       toast.success('Your supermarket is live! 🎉');
     } catch (err) {
       toast.error(err.message || 'Failed to register supermarket');
@@ -235,6 +244,17 @@ export default function SupermarketOnboarding() {
               onChange={e => set('storePhone', e.target.value)} />
             <input className="input-field" type="email" placeholder="Store email" value={form.storeEmail}
               onChange={e => set('storeEmail', e.target.value)} />
+            <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4 space-y-3">
+              <p className="text-sm font-semibold text-emerald-900">Will you also supply this store?</p>
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input type="radio" name="supply-own-store" checked={form.supplyOwnStore === true} onChange={() => set('supplyOwnStore', true)} />
+                <span><b>Yes</b> — set up my supplier company and Supplier Portal for this store.</span>
+              </label>
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input type="radio" name="supply-own-store" checked={form.supplyOwnStore === false} onChange={() => set('supplyOwnStore', false)} />
+                <span><b>No</b> — keep this account store-admin only and out of supplier fields.</span>
+              </label>
+            </div>
             {existingProfiles.length > 0 && (
               <div className="rounded-xl border border-cyan-100 bg-cyan-50 p-4 space-y-3">
                 <p className="text-sm font-semibold text-cyan-900">Pichin business account</p>
@@ -328,7 +348,7 @@ export default function SupermarketOnboarding() {
           {step < steps.length - 1 ? (
             <button
               onClick={next}
-              disabled={step === 0 ? !form.ownerName || !form.ownerEmail : step === 1 ? !form.storeName : !form.address || !form.city}
+              disabled={step === 0 ? !form.ownerName || !form.ownerEmail : step === 1 ? !form.storeName || form.supplyOwnStore === null : !form.address || !form.city}
               className="flex-1 py-3 bg-gradient-to-r from-emerald-500 to-cyan-500 text-white font-semibold rounded-xl hover:opacity-90 disabled:opacity-40"
             >
               Continue

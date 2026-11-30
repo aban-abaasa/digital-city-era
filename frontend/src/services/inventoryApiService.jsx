@@ -669,24 +669,15 @@ class InventoryApiService {
   // Get suppliers
   async getSuppliers() {
     try {
-      const { data: suppliers } = await apiService.getAll(this.suppliersTable, {
-        select: `
-          id,
-          name,
-          contact_phone,
-          email,
-          is_active
-        `,
-        filter: { is_active: true }
-      });
-
-      const formattedSuppliers = suppliers?.map(sup => ({
+      const supermarketId = await inventorySupabaseService.getCurrentSupermarketId();
+      const suppliers = await inventorySupabaseService.getSuppliers(supermarketId);
+      const formattedSuppliers = suppliers.map(sup => ({
         id: sup.id,
-        name: sup.name,
-        contact: sup.contact_phone,
+        name: sup.company_name,
+        contact: sup.phone,
         email: sup.email,
-        rating: 4.5 // Would need to calculate from performance data
-      })) || [];
+        rating: sup.rating || 4.5
+      }));
 
       return {
         success: true,

@@ -353,7 +353,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
       }
 
       const [suppliersResponse, statsResponse] = await Promise.all([
-        supplierOrdersService.getActiveSuppliers(),
+        supplierOrdersService.getActiveSuppliers(storeId),
         supplierOrdersService.getSupplierOrderStats(storeId)
       ]);
       if (requestId !== loadAllDataRequestRef.current) return;
@@ -389,8 +389,13 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
           const paid = order.payment_status === 'paid'
             ? total
             : Math.min(total, getOrderPaid(order));
+          const selectedSupplier = (suppliersResponse.suppliers || []).find((supplier) =>
+            (order.supplier_business_profile_id && supplier.supplier_business_profile_id === order.supplier_business_profile_id)
+            || String(supplier.id) === String(order.supplier_id)
+          );
           return {
             ...order,
+            supplierName: order.supplier_name || selectedSupplier?.company_name || 'Supplier',
             total_amount_ugx: total,
             amount_paid_ugx: paid,
             balance_due_ugx: Math.max(0, total - paid),
@@ -436,9 +441,14 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
         toast.error(result.error);
         return;
       }
-      toast.success(decision === 'accepted'
-        ? 'Final supply list approved. Payment can now be submitted for admin approval.'
-        : 'Changes requested. The supplier can update and resubmit the proposal.');
+      if (decision === 'accepted') {
+        const sendResult = await supplierOrdersService.sendOrderToSupplier(orderId);
+        toast.success(sendResult.success
+          ? 'Supplier proposal accepted and sent directly to the supplier. No store-admin approval is needed.'
+          : 'Supplier proposal accepted. Use Send to Supplier to finish sending the order.');
+      } else {
+        toast.success('Changes requested. The supplier can update and resubmit the proposal.');
+      }
       await loadAllData();
       const { data: refreshedOrder, error: refreshError } = await supabase
         .from('purchase_orders')
@@ -947,6 +957,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
       'draft': 'bg-gray-100 text-gray-800 border-gray-300',
       'pending': 'bg-yellow-100 text-yellow-800 border-yellow-300',
       'approved': 'bg-green-100 text-green-800 border-green-300',
+      'sent_to_supplier': 'bg-blue-100 text-blue-800 border-blue-300',
       'ordered': 'bg-blue-100 text-blue-800 border-blue-300',
       'partially_received': 'bg-purple-100 text-purple-800 border-purple-300',
       'received': 'bg-teal-100 text-teal-800 border-teal-300',
@@ -1019,7 +1030,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
     
     // Count by status
     const pendingOrders = allOrders.filter(o => 
-      o.status === 'pending_approval' || o.status === 'pending'
+      o.status === 'pending_approval' || o.status === 'pending' || o.status === 'sent_to_supplier'
     ).length;
     
     const completedOrders = allOrders.filter(o => 
@@ -1674,7 +1685,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
                 className="px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
               >
                 <option value="all">All Status</option>
-                <option value="pending_approval">Pending Approval</option>
+                <option value="pending_approval">Pending Approval (legacy)</option>
                 <option value="approved">Approved</option>
                 <option value="sent_to_supplier">Sent to Supplier</option>
                 <option value="confirmed">Confirmed</option>
@@ -1752,6 +1763,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
               key={order.id}
               className={`so-order ${
                 order.status === 'pending_approval' ? 'is-pending' :
+                order.status === 'sent_to_supplier' ? 'is-sent' :
                 order.status === 'approved' ? 'is-approved' :
                 order.status === 'cancelled' ? 'is-cancelled' : ''
               }`}
@@ -2371,8 +2383,8 @@ const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, 
       return;
     }
 
-    // A request can start without products. The supplier proposes the list,
-    // then the manager approves it before payment can be submitted.
+    // A request can start without products. It is sent to the selected
+    // supplier immediately, who can then propose the products and pricing.
     await createOrder();
   };
 
@@ -2395,6 +2407,8 @@ const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, 
       
       const orderData = {
         supplierId: selectedSupplier,
+        supplierBusinessProfileId: suppliers.find((supplier) => supplier.id === selectedSupplier)?.supplier_business_profile_id || null,
+        supplierName: suppliers.find((supplier) => supplier.id === selectedSupplier)?.company_name || null,
         items: orderItems,
         expectedDeliveryDate,
         deliveryAddress,
@@ -2409,7 +2423,10 @@ const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, 
       const response = await supplierOrdersService.createPurchaseOrder(orderData);
 
       if (response.success) {
-        const successMsg = 'Supply request sent. The supplier can now propose products and quantities. Payment unlocks after manager approval and requires administrator PIN approval.';
+        const supplierName = suppliers.find((supplier) => supplier.id === selectedSupplier)?.company_name || 'the selected supplier';
+        const successMsg = orderItems.length
+          ? `Order${response.order?.po_number ? ` ${response.order.po_number}` : ''} sent directly to ${supplierName}. No store-admin approval is needed.`
+          : `Supply request sent directly to ${supplierName}. No store-admin approval or supplier application is needed.`;
         alert(successMsg);
         onSuccess();
       } else {

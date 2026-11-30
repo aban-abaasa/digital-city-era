@@ -436,7 +436,7 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
 
       const [categoriesData, suppliersData] = await Promise.all([
         inventoryService.getCategories(),
-        inventoryService.getSuppliers()
+        inventoryService.getSuppliers(supermarketId)
       ]);
       
       setCategories(categoriesData);

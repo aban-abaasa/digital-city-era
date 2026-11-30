@@ -41,8 +41,8 @@ export const usePortalAccess = () => {
   const cachedIdentity = getCachedIdentity();
   const [role, setRole] = useState(cachedIdentity?.role || null);
   const [supplierAccess, setSupplierAccess] = useState(
-    cachedIdentity?.role === 'admin' || cachedIdentity?.role === 'supplier'
-      ? { role: cachedIdentity.role, canSupply: true, isSetUp: cachedIdentity.role === 'supplier' }
+    cachedIdentity?.role === 'supplier'
+      ? { role: cachedIdentity.role, canSupply: true, isSetUp: true }
       : null
   );
 
@@ -55,9 +55,7 @@ export const usePortalAccess = () => {
         if (identity?.userId) {
           const cached = await loadPortalSnapshot('supplier', identity.userId, 'access');
           if (active && cached?.value) {
-            setSupplierAccess(identity.role === 'admin'
-              ? { ...cached.value, role: 'admin', canSupply: true }
-              : cached.value);
+            setSupplierAccess({ ...cached.value, role: identity.role || cached.value.role });
           }
         }
         return;
@@ -70,8 +68,8 @@ export const usePortalAccess = () => {
           if (identity?.userId) savePortalSnapshot('supplier', identity.userId, 'access', access);
         } else if (active && identity?.role) {
           setRole(identity.role);
-          if (identity.role === 'admin' || identity.role === 'supplier') {
-            setSupplierAccess({ role: identity.role, canSupply: true, isSetUp: identity.role === 'supplier' });
+          if (identity.role === 'supplier') {
+            setSupplierAccess({ role: identity.role, canSupply: true, isSetUp: true });
           }
         }
       } catch (err) {
@@ -81,9 +79,7 @@ export const usePortalAccess = () => {
           if (identity.userId) {
             const cached = await loadPortalSnapshot('supplier', identity.userId, 'access');
             if (active && cached?.value) {
-              setSupplierAccess(identity.role === 'admin'
-                ? { ...cached.value, role: 'admin', canSupply: true }
-                : cached.value);
+              setSupplierAccess({ ...cached.value, role: identity.role || cached.value.role });
             }
           }
         }
@@ -92,10 +88,12 @@ export const usePortalAccess = () => {
     refreshPortalAccess();
     window.addEventListener('online', refreshPortalAccess);
     window.addEventListener('offline', refreshPortalAccess);
+    window.addEventListener('supplier-access-refresh', refreshPortalAccess);
     return () => {
       active = false;
       window.removeEventListener('online', refreshPortalAccess);
       window.removeEventListener('offline', refreshPortalAccess);
+      window.removeEventListener('supplier-access-refresh', refreshPortalAccess);
     };
   }, []);
 

@@ -253,7 +253,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         let roleLookupError = null;
         const ownedStorePromise = supabase
           .from('supermarkets')
-          .select('id, name, pichin_business_profile_id, business_type')
+          .select('*')
           .eq('owner_user_id', user.id)
           .maybeSingle();
         const { data: ud1, error: e1 } = await supabase
@@ -316,7 +316,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         if (!ownedSm && userData?.supermarket_id) {
           const { data: assignedSupermarket } = await supabase
             .from('supermarkets')
-            .select('id, name, pichin_business_profile_id, business_type')
+            .select('*')
             .eq('id', userData.supermarket_id)
             .maybeSingle();
           ownedSm = assignedSupermarket || null;
@@ -415,7 +415,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         // its linked Pichin business in the shared supplier directory so the
         // supplier portal, CMMS, and manager purchase-order selector use the
         // same live supplier identity.
-        if (pichinBusinessProfileId && ownedSm) {
+        if (pichinBusinessProfileId && ownedSm?.owner_supplies_store === true) {
           const { error: supplierPublishError } = await supabase.rpc('publish_business_as_supplier', {
             p_business_profile_id: pichinBusinessProfileId,
             p_supplier_type: 'retail'
@@ -645,7 +645,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
     }
   }, [currentAdmin.supermarket_id]);
 
-  // Load applications — merges user_applications + supplier_applications + mybodaguy applications
+  // Load staff and rider applications. Supplier enrollment is immediate after explicit opt-in.
   const loadApplications = useCallback(async () => {
     try {
       setApplicationsLoading(true);
@@ -657,33 +657,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         .eq('status', 'pending')
         .order('created_at', { ascending: false });
 
-      // 2. Supplier partner applications (no join — all contact info is in the row itself)
-      const { data: supplierApps } = await supabase
-        .from('supplier_applications')
-        .select('*')
-        .eq('status', 'pending')
-        .order('created_at', { ascending: false });
-
-      // Normalize to the same shape the UI expects
-      const normalizedSupplier = (supplierApps || []).map(a => ({
-        id:               a.id,
-        _source:          'supplier_applications',
-        application_type: 'supplier',
-        applicant_name:   a.contact_name || a.business_name || 'Supplier',
-        applicant_email:  a.contact_email || '',
-        applicant_phone:  a.contact_phone || '',
-        business_name:    a.business_name,
-        business_address: null,
-        notes:            a.message || null,
-        supermarket_id:   a.supermarket_id,
-        supermarket_name: '',
-        supplier_user_id: a.supplier_user_id,
-        user_id:          a.supplier_user_id,
-        status:           a.status,
-        created_at:       a.created_at,
-      }));
-
-      // 3. My Boda Guy rider partnership applications (contact info denormalized
+      // 2. My Boda Guy rider partnership applications (contact info denormalized
       // on the row — mbg_users/mbg_riders are locked to "read own row only",
       // so an admin's session can't join them directly)
       const { data: riderApps } = await supabase
@@ -712,7 +686,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         created_at:       a.created_at,
       }));
 
-      const merged = [...(legacyApps || []), ...normalizedSupplier, ...normalizedRider]
+      const merged = [...(legacyApps || []), ...normalizedRider]
         .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
       setApplications(merged);
@@ -721,23 +695,12 @@ const AdminPortal = ({ authenticatedUser = null }) => {
     } finally {
       setApplicationsLoading(false);
     }
-  }, []);
+  }, [currentAdmin.supermarket_id]);
 
   // Approve an application
   const approveApplication = async (app) => {
     try {
-      if (app._source === 'supplier_applications') {
-        // Supplier partner application — just mark approved in supplier_applications
-        // Suppliers are independent: no supermarket_staff entry needed
-        await supabase.from('supplier_applications').update({
-          status: 'approved'
-        }).eq('id', app.id);
-        // Also ensure their users row is active as supplier
-        if (app.supplier_user_id) {
-          await supabase.from('users').update({ role: 'supplier', is_active: true })
-            .eq('id', app.supplier_user_id);
-        }
-      } else if (app._source === 'rider_supermarket_applications') {
+      if (app._source === 'rider_supermarket_applications') {
         // Rider partnership application — riders are managed entirely inside
         // mybodaguy's own tables, so just flip the application status.
         const { data: updated, error: riderErr } = await supabase
@@ -776,9 +739,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
   const rejectApplication = async (appId) => {
     const app = applications.find(a => a.id === appId);
     try {
-      if (app?._source === 'supplier_applications') {
-        await supabase.from('supplier_applications').update({ status: 'rejected' }).eq('id', appId);
-      } else if (app?._source === 'rider_supermarket_applications') {
+      if (app?._source === 'rider_supermarket_applications') {
         const { data: updated, error: riderErr } = await supabase
           .from('rider_supermarket_applications')
           .update({ status: 'rejected', reviewed_by: currentAdmin.id, reviewed_at: new Date().toISOString() })

@@ -249,6 +249,27 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
     }
   };
 
+  const setOwnerSupplierOptIn = async (enabled) => {
+    setBusy('supplier-role');
+    try {
+      const { error } = await supabase.rpc('set_store_owner_supplier_opt_in_v1', {
+        p_supermarket_id: supermarketId,
+        p_enabled: enabled,
+      });
+      if (error) throw error;
+      setStore((current) => ({ ...current, owner_supplies_store: enabled }));
+      window.dispatchEvent(new Event('supplier-access-refresh'));
+      if (onSaved) onSaved();
+      say('supplier-role', enabled
+        ? 'Supplier access enabled for this store'
+        : 'Supplier access disabled for this store');
+    } catch (err) {
+      say('supplier-role', err.message || 'Could not update supplier access', 'bad');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const currentSupplierSettings = () => {
     const metadata = store?.metadata && typeof store.metadata === 'object' && !Array.isArray(store.metadata)
       ? store.metadata
@@ -502,6 +523,19 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
         </summary>
         <div className="ass-card-body">
         <ul className="ass-rows ass-supplier-rows">
+          <li className="ass-row ass-supplier-row">
+            <span className="ass-row-icon"><FiShoppingBag aria-hidden="true" /></span>
+            <div className="ass-row-text">
+              <b>Supply this store yourself</b>
+              <span>Enable or disable your store owner’s Supplier Portal access for this store. This keeps your store admin role and takes effect immediately.</span>
+            </div>
+            <Switch
+              label="Enable the store owner as a supplier for this store"
+              checked={store?.owner_supplies_store === true}
+              disabled={Boolean(busy)}
+              onChange={setOwnerSupplierOptIn}
+            />
+          </li>
           <li className="ass-row ass-supplier-row">
             <span className="ass-row-icon"><FiUsers aria-hidden="true" /></span>
             <div className="ass-row-text">

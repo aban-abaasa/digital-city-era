@@ -143,9 +143,9 @@ export const getSupplierBusinessProfileMatchIds = async (authId) => {
 // Store-by-store approval applications are historical compatibility data only.
 // ---------------------------------------------------------------------------
 
-export const getActiveSuppliers = async () => {
+export const getActiveSuppliers = async (supermarketId = null) => {
   try {
-    const [{ data: publishedBusinesses, error: directoryError }, { data: businessProfiles, error: profilesError }] = await Promise.all([
+    const [directoryResult, profilesResult, supplierProfilesResult, storeFlagsResult] = await Promise.all([
       supabase
         .from('supplier_directory')
         .select('business_profile_id, supplier_user_id, supplier_type, business_profiles(id, business_name, business_type, user_id, status)')
@@ -153,17 +153,38 @@ export const getActiveSuppliers = async () => {
       supabase
         .from('business_profiles')
         .select('id, user_id, business_name, business_type, status')
-        .eq('status', 'active')
+        .eq('status', 'active'),
+      supabase
+        .from('suppliers')
+        .select('id, user_id, company_name, contact_email, contact_phone, is_active')
+        .or('is_active.eq.true,is_active.is.null'),
+      supabase
+        .from('supermarkets')
+        .select('pichin_business_profile_id, owner_supplies_store')
+        .not('pichin_business_profile_id', 'is', null)
     ]);
+    const { data: publishedBusinesses, error: directoryError } = directoryResult;
+    const { data: businessProfiles, error: profilesError } = profilesResult;
+    const { data: supplierProfiles, error: supplierProfilesError } = supplierProfilesResult;
+    const { data: storeFlags } = storeFlagsResult;
 
-    if (directoryError && profilesError) throw directoryError;
+    if (directoryError && profilesError && supplierProfilesError) throw directoryError;
+
+    const enabledStoreBusinessProfileIds = new Set((storeFlags || [])
+      .filter((store) => store.owner_supplies_store === true)
+      .map((store) => String(store.pichin_business_profile_id)));
+    const disabledStoreBusinessProfileIds = new Set((storeFlags || [])
+      .filter((store) => store.owner_supplies_store === false
+        && !enabledStoreBusinessProfileIds.has(String(store.pichin_business_profile_id)))
+      .map((store) => String(store.pichin_business_profile_id)));
 
     const seen = new Set();
     const suppliers = [];
     (publishedBusinesses || []).forEach((listing) => {
       const profile = listing.business_profiles;
       const supplierId = listing.supplier_user_id || profile?.user_id;
-      if (!supplierId || seen.has(listing.business_profile_id)) return;
+      if (!supplierId || seen.has(listing.business_profile_id)
+          || disabledStoreBusinessProfileIds.has(String(listing.business_profile_id))) return;
       seen.add(listing.business_profile_id);
       const name = profile?.business_name || listing.supplier_type || 'Supplier';
       suppliers.push({
@@ -185,7 +206,8 @@ export const getActiveSuppliers = async () => {
     (businessProfiles || []).forEach((profile) => {
       const type = String(profile.business_type || '').toLowerCase();
       const isSupplierBusiness = ['wholesale', 'supplier', 'factory', 'hardware', 'raw material'].some(value => type.includes(value));
-      if (!isSupplierBusiness || !profile.user_id || seen.has(profile.id)) return;
+      if (!isSupplierBusiness || !profile.user_id || seen.has(profile.id)
+          || disabledStoreBusinessProfileIds.has(String(profile.id))) return;
       seen.add(profile.id);
       const supplierId = profile.user_id;
       suppliers.push({
@@ -198,6 +220,30 @@ export const getActiveSuppliers = async () => {
         contact_phone: '',
         supplier_code: `BUS-${String(profile.id).slice(-6)}`,
         source: 'cmms_business_profile'
+      });
+    });
+
+    // Supplier-company records are also directly orderable. A store manager
+    // selects from this active list; no per-store application is needed.
+    const listedSupplierIds = new Set(suppliers.map((supplier) => String(supplier.id)));
+    (supplierProfiles || []).forEach((supplier) => {
+      if (!supplier.user_id || listedSupplierIds.has(String(supplier.user_id))) return;
+      const businessProfile = (businessProfiles || []).find((profile) =>
+        String(profile.user_id) === String(supplier.user_id)
+        && ['wholesale', 'supplier', 'factory', 'hardware', 'raw material'].some((value) =>
+          String(profile.business_type || '').toLowerCase().includes(value))
+      );
+      listedSupplierIds.add(String(supplier.user_id));
+      suppliers.push({
+        id: supplier.user_id,
+        application_id: null,
+        supplier_business_profile_id: businessProfile?.id || null,
+        company_name: supplier.company_name || 'Supplier',
+        business_name: supplier.company_name || 'Supplier',
+        contact_email: supplier.contact_email || '',
+        contact_phone: supplier.contact_phone || '',
+        supplier_code: `SUP-${String(supplier.id).slice(-6)}`,
+        source: 'supplier_profile'
       });
     });
 
@@ -310,20 +356,8 @@ export const createPurchaseOrder = async (orderData) => {
     const supplierRow = supplierRows?.[0];
     const supplierId = supplierRow?.id || selectedSupplierId;
 
-    // Applications remain historical compatibility data only; they are not
-    // required for a new supplier relationship.
-    const { data: supplierApplication, error: applicationError } = await supabase
-      .from('supplier_applications')
-      .select('supplier_business_profile_id')
-      .in('supplier_user_id', [...new Set([selectedSupplierId, supplierId])])
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (applicationError && applicationError.code !== 'PGRST116') throw applicationError;
-
     const supplierBusinessProfileId = orderData.supplierBusinessProfileId
       ?? orderData.supplier_business_profile_id
-      ?? supplierApplication?.supplier_business_profile_id
       ?? null;
 
     let resolvedSupplierBusinessProfileId = supplierBusinessProfileId;
@@ -352,6 +386,7 @@ export const createPurchaseOrder = async (orderData) => {
     const insertPayload = {
       po_number:             poNumber,
       supplier_id:           supplierId,
+      supplier_name:         orderData.supplierName ?? orderData.supplier_name ?? null,
        manager_id:            managerRow?.id || managerId,
        supermarket_id:        managerRow?.supermarket_id || orderData.supermarketId || orderData.supermarket_id || null,
       items:                 orderData.items || [],
@@ -361,8 +396,11 @@ export const createPurchaseOrder = async (orderData) => {
       delivery_address:      deliveryAddress,
       delivery_instructions: deliveryInstructions,
       priority:              orderData.priority || 'normal',
-      status:                'pending_approval',
-      supplier_quote_status: 'awaiting_supplier_quote',
+      // A manager who picked a supplier from the active directory is allowed
+      // to send the order straight to that supplier. A blank request asks the
+      // supplier to propose the products; a priced order is already complete.
+      status:                'sent_to_supplier',
+      supplier_quote_status: (orderData.items || []).length ? 'not_requested' : 'awaiting_supplier_quote',
       subtotal:              subtotal,
       tax_amount:            taxAmount,
       total_amount:          totalAmount,
@@ -491,7 +529,7 @@ export const getSupplierOrderStats = async (supermarketId = null) => {
 
     const stats = {
       total:       orders?.length || 0,
-      pending:     orders?.filter(o => o.status === 'pending_approval').length || 0,
+      pending:     orders?.filter(o => ['pending_approval', 'sent_to_supplier'].includes(o.status)).length || 0,
       approved:    orders?.filter(o => o.status === 'approved').length || 0,
       sent:        orders?.filter(o => o.status === 'sent_to_supplier').length || 0,
       confirmed:   orders?.filter(o => o.status === 'confirmed').length || 0,

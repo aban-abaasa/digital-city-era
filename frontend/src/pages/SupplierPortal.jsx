@@ -29,7 +29,7 @@ import SupplierPaymentsPanel from '../components/SupplierPaymentsPanel';
 import SupplierDeliveries from '../components/SupplierDeliveries';
 import OrderPaymentTracker from '../components/OrderPaymentTracker';
 import PurchaseOrderQuoteEditor from '../components/PurchaseOrderQuoteEditor';
-import { SupplierCatalogTab } from '../components/SupplierMarketplace';
+import { SupplierApplicationsTab, SupplierCatalogTab } from '../components/SupplierMarketplace';
 import SupplierPriceAnalyst from '../components/SupplierPriceAnalyst';
 import SupplierNetwork from '../components/SupplierNetwork';
 import SupplierStoreInventory from '../components/SupplierStoreInventory';
@@ -64,7 +64,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
   // mistaken for a manager of a non-supply store.
   useEffect(() => {
     let active = true;
-    getSupplierAccess()
+    const checkSupplierAccess = () => getSupplierAccess()
       .then((access) => {
         if (!navigator.onLine && SUPPLIER_CAPABLE_ROLES.includes(getCachedIdentity()?.role)) return;
         if (active && access && !access.canSupply) {
@@ -72,7 +72,12 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
         }
       })
       .catch((err) => console.warn('[SupplierPortal] Supplier access check failed:', err));
-    return () => { active = false; };
+    checkSupplierAccess();
+    window.addEventListener('supplier-access-refresh', checkSupplierAccess);
+    return () => {
+      active = false;
+      window.removeEventListener('supplier-access-refresh', checkSupplierAccess);
+    };
   }, [navigate]);
   const [activeTab, setActiveTab] = useState('overview');
   const [portalUser, setPortalUser] = useState(null);
@@ -297,6 +302,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
         supabase.from('supplier_company_members').select('id').eq('user_id', existingUser.id).eq('status', 'active').limit(1).maybeSingle(),
         supabase.from('suppliers').select('id')
           .in('user_id', [...new Set([existingUser.id, existingUser.auth_id, user.id].filter(Boolean))])
+          .or('is_active.eq.true,is_active.is.null')
           .limit(1).maybeSingle()
       ]) : [{ data: null }, { data: null }];
       const hasSupplierCompanyAccess = Boolean(teamMembership.data || ownerSupplierProfile.data);
@@ -1337,6 +1343,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
           .eq('user_id', portalUserRow.id).eq('status', 'active').limit(1).maybeSingle(),
         supabase.from('suppliers').select('id, company_name')
           .in('user_id', [...new Set([portalUserRow.id, portalUserRow.auth_id, user.id].filter(Boolean))])
+          .or('is_active.eq.true,is_active.is.null')
           .limit(1).maybeSingle()
       ]) : [{ data: null }, { data: null }];
       let ownerSupplier = ownerSupplierResult.data || null;
@@ -1609,7 +1616,13 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
       })
       .on('postgres_changes', {
         event: '*', schema: 'public', table: 'supplier_applications'
-      }, () => loadSupplierFeed())
+      }, () => {
+        loadSupplierData();
+        loadSupplierFeed();
+        getSupplierAccess().then((access) => {
+          if (access && !access.canSupply) navigate(ROLE_HOME[access.role] || '/admin-portal', { replace: true });
+        }).catch((err) => console.warn('[SupplierPortal] Could not refresh supplier access:', err));
+      })
       .subscribe();
     };
     subscribe();
@@ -3243,10 +3256,12 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
   );
 
   const portalRole = String(portalUser?.supplier_company_role || '').toLowerCase();
+  const hasSupplierCompany = Boolean(portalUser?.supplier_company_id);
+  const canUseSupplierTools = hasSupplierCompany && ['admin', 'manager', 'supplier'].includes(portalRole);
   // Business identity belongs to the company owner. Supplier workers and
   // their managers should not be asked to link their personal accounts to a
   // Pichin business profile.
-  const canUseBusinessProfile = Boolean(portalUser && (!portalUser.supplier_company_id || portalRole === 'admin'));
+  const canUseBusinessProfile = hasSupplierCompany && portalRole === 'admin';
   useEffect(() => {
     if (!canUseBusinessProfile && activeTab === 'business-profile') setActiveTab('overview');
   }, [activeTab, canUseBusinessProfile]);
@@ -3259,16 +3274,17 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
         ? [{ id: 'company', label: 'Stores & stock', icon: FiHome }]
         : []),
     ...(canUseBusinessProfile ? [{ id: 'business-profile', label: 'Use Your Business Profile', icon: FiBriefcase }] : []),
-    ...(portalRole === 'supplier' ? [{ id: 'direct-sales', label: 'Supply POS', icon: FiShoppingBag }] : []),
-    { id: 'orders', label: portalRole === 'supplier' || portalRole === 'admin' || portalRole === 'manager' ? 'Orders & stock' : 'Supply', icon: FiPackage },
-    { id: 'deliveries', label: 'Deliveries', icon: FiTruck },
-    { id: 'payments', label: 'Payments', icon: FiDollarSign },
-    { id: 'confirmations', label: 'Payment Confirmations', icon: FiCheckCircle },
-    { id: 'my-catalog', label: 'Own your supplies', icon: FiStar },
-    { id: 'farm-produce', label: 'Farm Produce', icon: FiShoppingCart },
-    { id: 'price-analyst', label: 'Price Analyst', icon: FiTrendingUp },
-    { id: 'supplier-network', label: 'Global Supplier Network', icon: FiSend },
-    { id: 'ican-wallet', label: '₡ IcanEra Wallet', icon: FiDollarSign },
+    { id: 'supply-stores', label: 'Choose stores', icon: FiHome },
+    ...(canUseSupplierTools ? [{ id: 'direct-sales', label: 'Supply POS', icon: FiShoppingBag }] : []),
+    ...(canUseSupplierTools ? [{ id: 'orders', label: 'Orders & stock', icon: FiPackage }] : []),
+    ...(canUseSupplierTools ? [{ id: 'deliveries', label: 'Deliveries', icon: FiTruck }] : []),
+    ...(canUseSupplierTools ? [{ id: 'payments', label: 'Payments', icon: FiDollarSign }] : []),
+    ...(canUseSupplierTools ? [{ id: 'confirmations', label: 'Payment Confirmations', icon: FiCheckCircle }] : []),
+    ...(canUseSupplierTools ? [{ id: 'my-catalog', label: 'Own your supplies', icon: FiStar }] : []),
+    ...(canUseSupplierTools ? [{ id: 'farm-produce', label: 'Farm Produce', icon: FiShoppingCart }] : []),
+    ...(canUseSupplierTools ? [{ id: 'price-analyst', label: 'Price Analyst', icon: FiTrendingUp }] : []),
+    ...(canUseSupplierTools ? [{ id: 'supplier-network', label: 'Global Supplier Network', icon: FiSend }] : []),
+    ...(canUseSupplierTools ? [{ id: 'ican-wallet', label: '₡ IcanEra Wallet', icon: FiDollarSign }] : []),
   ];
 
   if (offlineWarmup) return null;
@@ -3283,6 +3299,13 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
       {!isOnline && (
         <div className="sticky top-0 z-40 border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-sm font-semibold text-amber-950">
           Offline mode · showing saved supplier data. Catalog changes and eligible order updates will sync when connected.
+        </div>
+      )}
+      {portalUser?.role?.toLowerCase() === 'admin' && !hasSupplierCompany && (
+        <div className="mx-auto max-w-7xl px-4 pt-4">
+          <div className="rounded-xl border border-purple-200 bg-purple-50 px-4 py-3 text-sm text-purple-900">
+            Supplier tools appear immediately after you opt in to supply a store. For your own store, switch on “Supply this store yourself” in Admin Portal settings.
+          </div>
         </div>
       )}
       {branding.supportsSupplyOrders && (
@@ -3329,10 +3352,12 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
         initial={(supplierProfile.contactPerson || supplierProfile.name || 'S').charAt(0).toUpperCase()}
         bottomTabs={[
           ...(portalUser?.supplier_company_id ? [{ id: 'company', label: portalRole === 'supplier' ? 'Stores' : portalRole === 'manager' ? 'Team' : 'Company' }] : []),
-          ...(portalRole === 'supplier' ? [{ id: 'direct-sales', label: 'Supply POS' }] : []),
-          { id: 'orders', label: portalUser?.supplier_company_id ? 'Orders' : 'Supply' },
-          { id: 'payments', label: 'Payments' },
-          { id: 'ican-wallet', label: 'Wallet' }
+          ...(canUseSupplierTools ? [{ id: 'direct-sales', label: 'Supply POS' }] : []),
+          ...(canUseSupplierTools ? [
+            { id: 'orders', label: 'Orders' },
+            { id: 'payments', label: 'Payments' },
+            { id: 'ican-wallet', label: 'Wallet' }
+          ] : [{ id: 'supply-stores', label: 'Choose store' }])
         ]}
       />
 
@@ -3358,9 +3383,12 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
                 }))}
               />
             )}
+            {activeTab === 'supply-stores' && supplierProfile.id && (
+              <SupplierApplicationsTab userId={supplierProfile.id} supplierProfile={supplierProfile} />
+            )}
             {activeTab === 'profile' && renderProfile()}
             {activeTab === 'orders' && renderOrders()}
-            {activeTab === 'direct-sales' && portalRole === 'supplier' && (
+            {activeTab === 'direct-sales' && canUseSupplierTools && (
               <SupplierDirectSales
                 supplierAuthId={supplierProfile.auth_id || getCachedIdentity()?.userId}
                 supplierProfile={supplierProfile}

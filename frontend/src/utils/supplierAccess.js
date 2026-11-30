@@ -24,7 +24,7 @@ export const getSupplierAccess = async () => {
     .maybeSingle();
 
   const role = userRow?.role?.toLowerCase() || null;
-  let canSupply = role === 'supplier' || role === 'admin';
+  let canSupply = role === 'supplier';
   let supplierMembership = null;
   let ownSupplierProfile = null;
 
@@ -36,13 +36,26 @@ export const getSupplierAccess = async () => {
         .eq('status', 'active')
         .limit(1)
         .maybeSingle(),
-      supabase.from('suppliers').select('id')
+      supabase.from('suppliers').select('id, is_active')
         .in('user_id', [...new Set([userRow.id, userRow.auth_id, session.user.id].filter(Boolean))])
+        .or('is_active.eq.true,is_active.is.null')
         .limit(1).maybeSingle()
     ]);
     supplierMembership = member;
     ownSupplierProfile = supplierProfile;
-    if (supplierMembership || ownSupplierProfile) canSupply = true;
+    if (supplierMembership) {
+      canSupply = true;
+    } else if (ownSupplierProfile && role !== 'admin') {
+      canSupply = true;
+    } else if (ownSupplierProfile && role === 'admin') {
+      const { data: optedInStore } = await supabase.from('supermarkets')
+        .select('id')
+        .eq('owner_supplies_store', true)
+        .in('owner_user_id', [...new Set([userRow.id, userRow.auth_id, session.user.id].filter(Boolean))])
+        .limit(1)
+        .maybeSingle();
+      canSupply = Boolean(optedInStore);
+    }
   }
 
   if (role === 'manager' && !canSupply) {

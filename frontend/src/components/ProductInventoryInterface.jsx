@@ -367,7 +367,7 @@ const ProductInventoryInterface = ({ defaultView = 'all', enableCatalogProductSu
       // Get manager's user ID from users table
       const { data: managerData, error: managerError } = await supabase
         .from('users')
-        .select('id')
+        .select('id, supermarket_id')
         .eq('auth_id', user.id)
         .eq('role', 'manager')
         .single();
@@ -376,25 +376,31 @@ const ProductInventoryInterface = ({ defaultView = 'all', enableCatalogProductSu
         throw new Error('Manager profile not found');
       }
 
-      // Get supplier ID (use the product's supplier_id or find a default supplier)
+      // products.supplier_id points to suppliers.id; purchase_orders.supplier_id
+      // points to users.id. Resolve the assigned supplier directly without any
+      // per-store application or admin approval.
       let supplierId = selectedProduct.supplierId;
-      
-      if (!supplierId) {
-        // Try to find any active supplier
-        const { data: supplierData } = await supabase
-          .from('users')
-          .select('id')
-          .eq('role', 'supplier')
-          .eq('is_active', true)
-          .limit(1)
-          .single();
-
-        if (supplierData) {
-          supplierId = supplierData.id;
-        } else {
-          toast.warning('No supplier found. Creating order without supplier assignment.');
-        }
+      let supplierName = selectedProduct.supplier || '';
+      if (supplierId) {
+        const { data: supplierProfile, error: supplierProfileError } = await supabase
+          .from('suppliers')
+          .select('user_id, company_name')
+          .eq('id', supplierId)
+          .maybeSingle();
+        if (supplierProfileError) throw supplierProfileError;
+        if (supplierProfile?.user_id) supplierId = supplierProfile.user_id;
+        if (supplierProfile?.company_name) supplierName = supplierProfile.company_name;
       }
+      if (!supplierId) throw new Error('Assign this product to a listed supplier before reordering');
+
+      const { data: supplierUser, error: supplierUserError } = await supabase
+        .from('users')
+        .select('id')
+        .or(`id.eq.${supplierId},auth_id.eq.${supplierId}`)
+        .maybeSingle();
+      if (supplierUserError) throw supplierUserError;
+      supplierId = supplierUser?.id || null;
+      if (!supplierId) throw new Error('The assigned supplier does not have an active portal account');
 
       // Generate PO number
       const poNumber = `PO-${Date.now()}`;
@@ -409,10 +415,12 @@ const ProductInventoryInterface = ({ defaultView = 'all', enableCatalogProductSu
         .insert({
           po_number: poNumber,
           supplier_id: supplierId,
-          manager_id: managerData.id, // Use manager_id instead of manager_id
+          supplier_name: supplierName || null,
+          supermarket_id: managerData.supermarket_id || null,
+          manager_id: managerData.id,
           ordered_at: new Date().toISOString(),
           expected_delivery_date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(), // 7 days from now
-          status: 'pending_approval',
+          status: 'sent_to_supplier',
           priority: selectedProduct.stock === 0 ? 'urgent' : 'normal',
           total_amount: totalAmount,
           amount_paid_ugx: 0,
@@ -459,7 +467,7 @@ const ProductInventoryInterface = ({ defaultView = 'all', enableCatalogProductSu
             <div>{selectedProduct.name}</div>
             <div>Quantity: {reorderQuantity} units</div>
             <div>Total: {formatCurrency(totalAmount)}</div>
-            <div className="mt-2 text-yellow-600">📋 Order pending approval in Supplier Order Management</div>
+            <div className="mt-2 text-green-700">Order sent directly to the supplier. No store-admin approval is needed.</div>
           </div>
         </div>,
         { autoClose: 5000 }

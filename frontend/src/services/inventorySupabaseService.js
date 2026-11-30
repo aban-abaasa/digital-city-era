@@ -1180,34 +1180,49 @@ class InventorySupabaseService {
    * Get all suppliers
    * @returns {Promise<Array>} Array of suppliers
    */
-  async getSuppliers() {
+  async getSuppliers(supermarketId = null) {
     try {
-      // products.supplier_id references suppliers.id, not users.id. Keep the
-      // account row for display details, but submit the matching supplier row ID.
-      const [{ data: users, error: usersError }, { data: supplierRows, error: supplierError }] = await Promise.all([
-        supabase.from('users').select('*').eq('role', 'supplier'),
-        supabase.from('suppliers').select('id, user_id, company_name')
-      ]);
+      const storeId = supermarketId || await this.getCurrentSupermarketId();
+      if (!storeId) return [];
 
-      if (usersError) throw usersError;
+      // Listed suppliers are available directly; product setup does not need
+      // a separate application or store-admin approval.
+      const { data: supplierRows, error: supplierError } = await supabase
+        .from('suppliers')
+        .select('id, user_id, company_name, contact_email, contact_phone, is_active')
+        .or('is_active.eq.true,is_active.is.null');
       if (supplierError) throw supplierError;
 
-      const supplierByUserId = new Map((supplierRows || []).map((supplier) => [supplier.user_id, supplier]));
-      const suppliers = (users || []).flatMap((user) => {
-        const supplier = supplierByUserId.get(user.id)
-          || (user.auth_id ? (supplierRows || []).find((entry) => entry.user_id === user.auth_id) : null);
-        if (!supplier) return [];
+      const supplierUserIds = [...new Set((supplierRows || []).map((supplier) => supplier.user_id).filter(Boolean))];
+      if (!supplierUserIds.length) return [];
+
+      const [usersById, usersByAuthId] = await Promise.all([
+        supabase.from('users').select('id, auth_id, full_name, phone, email, is_active').in('id', supplierUserIds),
+        supabase.from('users').select('id, auth_id, full_name, phone, email, is_active').in('auth_id', supplierUserIds),
+      ]);
+      if (usersById.error) throw usersById.error;
+      if (usersByAuthId.error) throw usersByAuthId.error;
+
+      const userByIdentity = new Map();
+      [...(usersById.data || []), ...(usersByAuthId.data || [])].forEach((user) => {
+        userByIdentity.set(user.id, user);
+        if (user.auth_id) userByIdentity.set(user.auth_id, user);
+      });
+
+      const suppliers = (supplierRows || []).flatMap((supplier) => {
+        const user = userByIdentity.get(supplier.user_id);
+        if (!user || user.is_active === false || supplier.is_active === false) return [];
         return [{
           id: supplier.id,
           user_id: user.id,
-          company_name: supplier.company_name || user.company_name || user.full_name || user.username || 'Unknown Supplier',
+          company_name: supplier.company_name || user.full_name || 'Unknown Supplier',
           full_name: user.full_name,
-          phone: user.phone,
-          email: user.email,
-          business_license: user.business_license,
-          category: user.category,
-          is_active: user.is_active,
-          rating: user.rating || null
+          phone: supplier.contact_phone || user.phone,
+          email: supplier.contact_email || user.email,
+          business_license: null,
+          category: null,
+          is_active: supplier.is_active ?? user.is_active,
+          rating: null
         }];
       });
 

@@ -529,6 +529,7 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
   const [myApps, setMyApps]   = useState([]);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(null);  // supermarket id being applied to
+  const [supplyConsent, setSupplyConsent] = useState(false);
   const [supplierDefaults, setSupplierDefaults] = useState(null);
   const [form, setForm]         = useState({
     business_name: '', contact_name: '', contact_phone: '', contact_email: '',
@@ -608,6 +609,7 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
 
   const openApply = async (smId) => {
     setApplying(smId);
+    setSupplyConsent(false);
     // Pre-fill from the saved supplier/Pichin profile, then let an existing
     // draft override those values for this specific supermarket.
     const defaults = supplierDefaults || await loadSupplierDefaults() || {};
@@ -623,6 +625,9 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
   };
 
   const submitApplication = async (smId) => {
+    if (!supplyConsent) {
+      toast.error('Confirm that you want to supply this supermarket first'); return;
+    }
     if (!form.business_name || !form.contact_name || !form.contact_phone) {
       toast.error('Business name, contact name and phone are required'); return;
     }
@@ -634,20 +639,18 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
       });
       if (businessError) throw businessError;
 
-      const { error } = await supabase.from('supplier_applications').upsert({
-        supermarket_id:     smId,
-        supplier_user_id:   userId,
-        supplier_business_profile_id: businessProfileId,
-        business_name:      form.business_name,
-        contact_name:       form.contact_name,
-        contact_phone:      form.contact_phone,
-        contact_email:      form.contact_email,
-        product_categories: form.product_categories,
-        message:            form.message,
-        status:             'pending',
-      }, { onConflict: 'supermarket_id,supplier_user_id' });
+      const { error } = await supabase.rpc('submit_supplier_store_application_v1', {
+        p_supermarket_id: smId,
+        p_supplier_business_profile_id: businessProfileId,
+        p_business_name: form.business_name,
+        p_contact_name: form.contact_name,
+        p_contact_phone: form.contact_phone,
+        p_contact_email: form.contact_email,
+        p_product_categories: form.product_categories,
+        p_message: form.message,
+      });
       if (error) throw error;
-      toast.success('Application submitted! Supermarket will review it.');
+      toast.success('You are now set up to supply this supermarket.');
       setApplying(null);
       loadAll();
     } catch (e) {
@@ -659,6 +662,7 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
     pending:  'bg-yellow-100 text-yellow-700',
     approved: 'bg-emerald-100 text-emerald-700',
     rejected: 'bg-red-100 text-red-700',
+    withdrawn: 'bg-gray-100 text-gray-600',
   };
 
   if (loading) return <div className="text-center py-12 text-gray-400">Loading stores…</div>;
@@ -668,15 +672,14 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
       <div>
         <h2 className="text-xl font-bold text-gray-800">Apply to Supermarkets</h2>
         <p className="text-sm text-gray-500 mt-0.5">
-          Apply to supply any supermarket on the platform. You can apply to multiple at once.
-          Approved suppliers earn <strong>5 ICAN</strong> per approval.
+          Choose a supermarket and explicitly opt in to supply it. Supplier access starts immediately; the supermarket does not need to approve you.
         </p>
       </div>
 
       {/* My applications summary */}
       {myApps.length > 0 && (
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
-          <h3 className="font-semibold text-gray-700 mb-3 text-sm">My Applications ({myApps.length})</h3>
+          <h3 className="font-semibold text-gray-700 mb-3 text-sm">My supply stores ({myApps.length})</h3>
           <div className="space-y-2">
             {myApps.map(app => {
               const store = stores.find(s => s.id === app.supermarket_id);
@@ -684,7 +687,7 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
                 <div key={app.id} className="flex items-center justify-between text-sm">
                   <span className="text-gray-700">{store?.name || 'Unknown Store'}</span>
                   <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_COLORS[app.status] || 'bg-gray-100 text-gray-500'}`}>
-                    {app.status}
+                    {app.status === 'approved' ? 'Active' : app.status === 'withdrawn' ? 'Not supplying' : app.status}
                   </span>
                 </div>
               );
@@ -708,15 +711,15 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
                   <p className="font-semibold text-gray-800">{store.name}</p>
                   <p className="text-xs text-gray-400">{store.city}, {store.country}</p>
                 </div>
-                {status ? (
+                {status && !['rejected', 'withdrawn'].includes(status) ? (
                   <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_COLORS[status] || 'bg-gray-100 text-gray-500'}`}>
-                    {status}
+                    {status === 'approved' ? 'Active' : status}
                   </span>
                 ) : (
                   <button
                     onClick={() => openApply(store.id)}
                     className="px-4 py-1.5 bg-gradient-to-r from-purple-500 to-indigo-500 text-white text-xs font-semibold rounded-lg hover:opacity-90">
-                    Apply
+                    {status === 'rejected' || status === 'withdrawn' ? 'Apply again' : 'Apply'}
                   </button>
                 )}
               </div>
@@ -724,7 +727,7 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
               {/* Inline application form */}
               {applying === store.id && (
                 <div className="border-t border-gray-100 pt-4 mt-2 space-y-3">
-                  <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Application to {store.name}</p>
+                  <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Supply setup for {store.name}</p>
                   <input placeholder="Business name *" value={form.business_name} onChange={e => set('business_name', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-purple-400" />
                   <div className="grid grid-cols-2 gap-2">
@@ -752,10 +755,19 @@ export function SupplierApplicationsTab({ userId, supplierProfile = null }) {
                   <textarea placeholder="Message to the supermarket (optional)" value={form.message}
                     onChange={e => set('message', e.target.value)} rows={2}
                     className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-purple-400 resize-none" />
+                  <label className="flex items-start gap-2 rounded-lg border border-purple-100 bg-purple-50 p-3 text-xs text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={supplyConsent}
+                      onChange={e => setSupplyConsent(e.target.checked)}
+                      className="mt-0.5 accent-purple-600"
+                    />
+                    <span>I want to supply {store.name}. This gives my account supplier access for this supermarket immediately while keeping its existing role.</span>
+                  </label>
                   <div className="flex gap-2">
-                    <button onClick={() => submitApplication(store.id)}
-                      className="flex-1 py-2 bg-gradient-to-r from-purple-500 to-indigo-500 text-white text-sm font-semibold rounded-lg hover:opacity-90">
-                      Submit Application
+                    <button onClick={() => submitApplication(store.id)} disabled={!supplyConsent}
+                      className="flex-1 py-2 bg-gradient-to-r from-purple-500 to-indigo-500 text-white text-sm font-semibold rounded-lg hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+                      Start supplying
                     </button>
                     <button onClick={() => setApplying(null)}
                       className="px-4 py-2 border border-gray-200 text-gray-500 text-sm rounded-lg hover:bg-gray-50">
