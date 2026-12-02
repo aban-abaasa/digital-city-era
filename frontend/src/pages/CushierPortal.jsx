@@ -324,9 +324,6 @@ const CashierPortal = () => {
 
   // 🔥 Load products from Supabase on component mount
   useEffect(() => {
-    // Immediately show loading state
-    setProductsLoading(true);
-    
     // Then load products
     loadProductsFromSupabase();
     
@@ -377,7 +374,12 @@ const CashierPortal = () => {
       loadersRef.current.loadProducts?.();
       loadersRef.current.loadProfile?.();
     };
-    const goOffline = () => setIsOnline(false);
+    const goOffline = () => {
+      setIsOnline(false);
+      // Restore the saved catalog as soon as the connection drops. The cloud
+      // loader sees navigator.onLine=false and will not start a network fetch.
+      if (!supabaseConfig.localBusinessServer) loadersRef.current.loadProducts?.();
+    };
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
     return () => {
@@ -426,7 +428,6 @@ const CashierPortal = () => {
   // Function to load products from Supabase using secure RPC
   const loadProductsFromSupabase = async () => {
     try {
-      setProductsLoading(true);
       console.log('🛒 Loading products from Supabase...');
       
       // The first product load can run before the profile request completes.
@@ -461,16 +462,25 @@ const CashierPortal = () => {
         return true;
       };
 
+      // Render the on-device copy before refreshing the live catalog. This
+      // keeps the till usable through slow connections and repeated refreshes.
+      const hasSavedCatalog = await showSavedCatalog();
+
       // A business server is the cashier's local database, so it remains
       // reachable over localhost/LAN even when the browser reports no internet.
       // Always read its current stock after a sale instead of showing the old
       // per-device offline cache. Cloud tills still use that cache when offline.
       if (!navigator.onLine && !supabaseConfig.localBusinessServer) {
-        if (!(await showSavedCatalog())) {
+        setProductsLoading(false);
+        if (!hasSavedCatalog) {
           toast.info('📴 Offline and no saved products on this device yet. Open the till once while online to save them.');
         }
         return;
       }
+
+      // Show a spinner only when there is nothing on screen yet. A refresh can
+      // continue in the background while the saved products remain usable.
+      if (!hasSavedCatalog) setProductsLoading(true);
 
       // Reads every row of a store's table (the API returns at most 1000 per
       // request) — the saved offline copy has to hold the whole catalog, not
@@ -2608,7 +2618,7 @@ const CashierPortal = () => {
           {/* Products Grid - Optimized for mobile */}
           <div className="cashier-product-grid-scroll flex-1 overflow-y-auto">
             <div className="grid grid-cols-3 md:grid-cols-4 gap-2 md:gap-4">
-              {productsLoading ? (
+              {productsLoading && products.length === 0 && isOnline ? (
                 <div className="col-span-3 md:col-span-4 text-center py-8">
                   <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
                   <p className="text-gray-500 mt-2 text-sm">Loading products...</p>
