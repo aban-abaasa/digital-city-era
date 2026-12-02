@@ -7,19 +7,21 @@ import {
   FiClock, FiCheckCircle, FiBriefcase, FiPackage, FiShoppingCart,
   FiUsers, FiCalendar, FiHome, FiGlobe, FiHeart, FiStar, FiServer, FiSun, FiMoon
 } from 'react-icons/fi';
-import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import '../styles/supermartkera-portals.css';
 import '../styles/profile-classic.css';
 import { supabase } from '../services/supabase';
 import { BUSINESS_TYPES } from './AdminAuth';
+import { getCachedIdentity, isNetworkFailure, loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
+
+const isMissingAuthSession = (error) => error?.name === 'AuthSessionMissingError'
+  || /auth session missing/i.test(error?.message || '');
 
 // onClose: when set, this is being shown as a popup over the current portal
 // (see ProfileModal) and the close button calls onClose() instead of
 // navigating away. When rendered directly at the /profile route, onClose is
 // undefined and closing falls back to a real navigation to the user's portal.
 const UnifiedProfilePage = ({ onClose } = {}) => {
-  const { user } = useAuth();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -59,12 +61,22 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
     customer: 'bg-amber-100 text-amber-700'
   };
 
+  const restoreCachedProfile = async (expectedUserId = null) => {
+    const identity = getCachedIdentity();
+    if (!identity?.userId || !identity.role || (expectedUserId && identity.userId !== expectedUserId)) return false;
+    const cached = await loadPortalSnapshot(identity.role, identity.userId, 'unified-profile');
+    if (!cached?.value) return false;
+    setProfile(cached.value);
+    setFormData(cached.value);
+    setProfileCompletion(cached.value.profile_completion_percentage || 0);
+    setLoading(false);
+    return true;
+  };
+
   useEffect(() => {
-    if (user) {
-      loadProfile();
-      loadOnboardingProgress();
-    }
-  }, [user]);
+    loadProfile();
+    loadOnboardingProgress();
+  }, []);
 
   useEffect(() => {
     if (profile?.role?.toLowerCase() !== 'admin') return;
@@ -78,19 +90,33 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
   }, [profile?.role, profile?.supermarket_id, profile?.user_id]);
 
   const loadProfile = async () => {
+    let verifiedSessionUserId = null;
     try {
       setLoading(true);
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const sessionUser = sessionData?.session?.user || null;
+      const cachedIdentity = getCachedIdentity();
+      verifiedSessionUserId = sessionUser?.id || null;
+      await restoreCachedProfile(sessionUser?.id || cachedIdentity?.userId || null);
+
+      // A stale AuthContext value is not proof of a Supabase session. Do not
+      // call getUser or dereference userData when this device has no session.
+      if (!sessionUser?.id) return;
+
       const { data: userData, error: userError } = await supabase.auth.getUser();
       if (userError) throw userError;
+      if (!userData?.user?.id) return;
 
       // Get user record
       const { data: userRecord, error: recordError } = await supabase
         .from('users')
         .select('*')
         .eq('auth_id', userData.user.id)
-        .single();
+        .maybeSingle();
 
       if (recordError) throw recordError;
+      if (!userRecord?.id) return;
 
       // Get unified profile — maybeSingle so zero rows doesn't throw a 406
       let { data: profileData, error: profileError } = await supabase
@@ -170,10 +196,17 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
         setProfile(profileData);
         setFormData(profileData);
         setProfileCompletion(profileData.profile_completion_percentage || 0);
+        const profileRole = userRecord.role || cachedIdentity?.role || 'customer';
+        await savePortalSnapshot(profileRole, userData.user.id, 'unified-profile', profileData);
       }
     } catch (error) {
-      console.error('Error loading profile:', error);
-      toast.error('Failed to load profile');
+      if (isMissingAuthSession(error) || isNetworkFailure(error)) {
+        const identity = getCachedIdentity();
+        await restoreCachedProfile(verifiedSessionUserId || identity?.userId || null);
+      } else {
+        console.error('Error loading profile:', error);
+        toast.error('Failed to load profile');
+      }
     } finally {
       setLoading(false);
     }
@@ -181,24 +214,41 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
 
   const loadOnboardingProgress = async () => {
     try {
-      const { data: userData } = await supabase.auth.getUser();
-      const { data: userRecord } = await supabase
-        .from('users')
-        .select('id')
-        .eq('auth_id', userData.user.id)
-        .single();
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const sessionUser = sessionData?.session?.user;
+      const identity = getCachedIdentity();
+      const cachedUserId = sessionUser?.id || identity?.userId;
+      const cachedProgress = identity?.userId === cachedUserId && identity?.role
+        ? await loadPortalSnapshot(identity.role, identity.userId, 'onboarding-progress')
+        : null;
+      if (cachedProgress?.value) setOnboardingProgress(cachedProgress.value);
 
-      const { data: progress } = await supabase
+      if (!sessionUser?.id) return;
+      const { data: userRecord, error: userRecordError } = await supabase
+        .from('users')
+        .select('id, role')
+        .eq('auth_id', sessionUser.id)
+        .maybeSingle();
+      if (userRecordError) throw userRecordError;
+      if (!userRecord?.id) return;
+
+      const { data: progress, error: progressError } = await supabase
         .from('onboarding_progress')
         .select('*')
         .eq('user_id', userRecord.id)
         .maybeSingle();
+      if (progressError) throw progressError;
 
       if (progress) {
         setOnboardingProgress(progress);
+        const role = userRecord.role || (identity?.userId === sessionUser.id ? identity.role : 'customer');
+        await savePortalSnapshot(role, sessionUser.id, 'onboarding-progress', progress);
       }
     } catch (error) {
-      console.error('Error loading onboarding:', error);
+      if (!isMissingAuthSession(error) && !isNetworkFailure(error)) {
+        console.error('Error loading onboarding:', error);
+      }
     }
   };
 
@@ -582,10 +632,32 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
     return routes[role] || '/';
   };
 
-  if (loading || !profile) {
+  if (loading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-blue-50 to-purple-50 flex items-center justify-center">
         <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-blue-500"></div>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-purple-50 flex items-center justify-center px-4">
+        <div className="w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-lg">
+          <h1 className="text-xl font-bold text-gray-900">Profile unavailable</h1>
+          <p className="mt-2 text-sm text-gray-600">
+            {navigator.onLine
+              ? 'Sign in to load your profile.'
+              : 'This device has no saved profile yet. Reconnect and open your profile once to save it for offline use.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => (onClose ? onClose() : navigate('/login'))}
+            className="mt-5 rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white hover:bg-blue-800"
+          >
+            {onClose ? 'Close' : 'Go to sign in'}
+          </button>
+        </div>
       </div>
     );
   }
