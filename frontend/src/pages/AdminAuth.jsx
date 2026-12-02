@@ -22,6 +22,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'supermarket', emoji: '🏪', label: 'Supermarket',
     blurb: 'Groceries, electronics, general retail',
+    settingDetails: {
+      itemDefault: 'New products track stock quantities.',
+      tools: 'General retail and grocery catalog with standard checkout.'
+    },
     namePlaceholder: 'e.g. City Fresh Market',
     nameLabel: 'Supermarket name *',
     descPlaceholder: 'What do you sell? Fresh produce, electronics, groceries…',
@@ -30,6 +34,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'pharmacy', emoji: '💊', label: 'Pharmacy',
     blurb: 'Medicines, health, and wellness products',
+    settingDetails: {
+      itemDefault: 'New products track stock quantities.',
+      tools: 'Record medicine details such as strength, expiry date, lot number, prescription requirement, and controlled-medicine status. Batch-controlled inventory is available for products tracked by lot.'
+    },
     namePlaceholder: 'e.g. Sunrise Pharmacy',
     nameLabel: 'Pharmacy name *',
     descPlaceholder: 'What do you offer? Prescription medicines, wellness products, medical supplies…',
@@ -38,6 +46,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'hotel', emoji: '🏨', label: 'Hotel',
     blurb: 'Rooms and guest services',
+    settingDetails: {
+      itemDefault: 'New catalog items track stock quantities by default.',
+      tools: 'For a room or guest service, change that item to Service item. Bookable services can be listed in Bookings.'
+    },
     namePlaceholder: 'e.g. Lakeview Hotel',
     nameLabel: 'Hotel name *',
     descPlaceholder: 'What rooms or services do you offer? Standard rooms, suites, room service…',
@@ -46,6 +58,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'boutique', emoji: '👗', label: 'Boutique',
     blurb: 'Fashion, accessories, retail items',
+    settingDetails: {
+      itemDefault: 'New products track stock quantities.',
+      tools: 'Add size or color variants with separate stock and price adjustments. The POS asks the cashier to choose a variant.'
+    },
     namePlaceholder: 'e.g. Kampala Boutique',
     nameLabel: 'Boutique name *',
     descPlaceholder: 'What do you sell? Clothing, shoes, accessories…',
@@ -54,6 +70,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'restaurant_cafe', emoji: '🍽️', label: 'Restaurant & Café',
     blurb: 'Food, drinks, and dine-in or takeaway menus',
+    settingDetails: {
+      itemDefault: 'New menu items are listing-only, so they can be sold without tracking a quantity on hand.',
+      tools: 'Use stock-controlled mode on an item when you need to track its quantity.'
+    },
     namePlaceholder: 'e.g. Sunrise Café',
     nameLabel: 'Restaurant / café name *',
     descPlaceholder: "What's on your menu? Meals, snacks, drinks…",
@@ -62,6 +82,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'wholesale', emoji: '📦', label: 'Wholesale',
     blurb: 'Bulk stock, distribution, and business-to-business supply',
+    settingDetails: {
+      itemDefault: 'New products track stock quantities.',
+      tools: 'Add quantity price tiers to a product; the POS applies the matching bulk price as the quantity changes.'
+    },
     namePlaceholder: 'e.g. Kampala Wholesale Hub',
     nameLabel: 'Wholesale business name *',
     descPlaceholder: 'What do you supply? Bulk groceries, raw materials, equipment…',
@@ -70,6 +94,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'hardware', emoji: '🔧', label: 'Hardware',
     blurb: 'Tools, building supplies, and equipment',
+    settingDetails: {
+      itemDefault: 'New products track stock quantities.',
+      tools: 'Manage tools, building supplies, and equipment through the standard inventory and checkout.'
+    },
     namePlaceholder: 'e.g. Central Hardware Store',
     nameLabel: 'Hardware store name *',
     descPlaceholder: 'What do you stock? Tools, plumbing, electrical, building materials…',
@@ -78,6 +106,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'factory', emoji: '🏭', label: 'Factory / Manufacturing',
     blurb: 'Production, finished goods, and raw-material supply',
+    settingDetails: {
+      itemDefault: 'New products track stock quantities.',
+      tools: 'Manage finished goods, components, and supplied materials through the standard inventory and checkout.'
+    },
     namePlaceholder: 'e.g. Kampala Foods Factory',
     nameLabel: 'Factory name *',
     descPlaceholder: 'What do you manufacture or supply? Finished goods, components, raw materials…',
@@ -86,6 +118,10 @@ export const BUSINESS_TYPES = [
   {
     value: 'laundry', emoji: '🧺', label: 'Laundry',
     blurb: 'Drop-off laundry, dry cleaning, and pressing services',
+    settingDetails: {
+      itemDefault: 'New services are service items, without stock quantity tracking.',
+      tools: 'Service-item sales use job status and support billing later with an invoice. Full payment can be collected when the job is ready for collection.'
+    },
     namePlaceholder: 'e.g. Kampala Laundry Hub',
     nameLabel: 'Laundry business name *',
     descPlaceholder: 'What services do you offer? Wash & fold, dry cleaning, ironing…',

@@ -433,6 +433,9 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
   };
 
   const businessTypeInfo = (value) => BUSINESS_TYPES.find(t => t.value === value) || BUSINESS_TYPES[0];
+  const selectedBusinessType = businessTypeInfo(
+    pendingBusinessType ?? supermarket?.business_type ?? 'supermarket'
+  );
 
   // Business type drives default behavior across the app (POS job-status
   // for services, wholesale tier pricing, boutique variants, default
@@ -1274,13 +1277,22 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
                             </>
                           )}
                         </div>
+                        <div className="mt-3 rounded-lg border border-blue-200 bg-white px-3 py-3" aria-live="polite">
+                          <p className="text-sm font-semibold text-blue-900">
+                            {selectedBusinessType.emoji} {selectedBusinessType.label} setup
+                          </p>
+                          <p className="mt-2 text-xs text-gray-700">
+                            <span className="font-semibold">New items: </span>
+                            {selectedBusinessType.settingDetails.itemDefault}
+                          </p>
+                          <p className="mt-1 text-xs text-gray-700">
+                            <span className="font-semibold">Business-specific tools: </span>
+                            {selectedBusinessType.settingDetails.tools}
+                          </p>
+                        </div>
                         {pendingBusinessType && pendingBusinessType !== supermarket.business_type && (
                           <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
-                            ⚠️ Switching to <strong>{businessTypeInfo(pendingBusinessType).label}</strong> changes what NEW {businessTypeInfo(pendingBusinessType).itemsLabel} default to
-                            {['laundry', 'restaurant_cafe'].includes(pendingBusinessType)
-                              ? ' — new items will list as services by default'
-                              : ' — new items will track stock by default'}
-                            , and switches on the matching POS features (job status & invoices for laundry, quantity pricing for wholesale, variants for boutique). Existing products still on the old type's default mode are moved to match automatically. Past sales are not changed. The app will reload after saving so the change applies everywhere.
+                            Business type change: Switching to <strong>{selectedBusinessType.label}</strong> changes the default for new {selectedBusinessType.itemsLabel}: {selectedBusinessType.settingDetails.itemDefault} Existing items still using the current type's default inventory mode will be updated to match. Items set to a custom mode and past sales are unchanged. The app will reload after saving.
                           </p>
                         )}
                         <div className="mt-3 flex items-center gap-2">
