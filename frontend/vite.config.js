@@ -6,15 +6,15 @@ import { fileURLToPath } from 'url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-// Lists every JS/CSS file of the build so the service worker (public/sw.js)
-// can store the whole app on an installed till, including lazily-loaded
-// chunks that nothing has opened yet.
+// Lists every browser asset emitted by the build so the service worker
+// (public/sw.js) can store lazy chunks, styles, images, fonts and other
+// bundled files for offline use before a portal is first opened.
 const assetManifestPlugin = () => ({
   name: 'asset-manifest',
   apply: 'build',
   generateBundle(_, bundle) {
     const files = Object.keys(bundle)
-      .filter((name) => /\.(js|css)$/.test(name))
+      .filter((name) => /\.(js|css|svg|png|jpe?g|webp|avif|gif|ico|woff2?|ttf|otf|wasm|json)$/.test(name))
       .map((name) => encodeURI(`/${name}`));
     this.emitFile({ type: 'asset', fileName: 'asset-manifest.json', source: JSON.stringify({ files }) });
   }

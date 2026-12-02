@@ -42,6 +42,18 @@ import '../styles/supermartkera-portals.css';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { getCachedIdentity, isNetworkFailure, loadPortalSnapshot, saveCachedIdentity, savePortalSnapshot } from '../services/posOfflineCache';
 
+const ADMIN_READ_TIMEOUT_MS = 8000;
+const withAdminReadTimeout = (request, label) => new Promise((resolve, reject) => {
+  const timeout = window.setTimeout(
+    () => reject(new Error(label + ' timed out while the connection was unavailable')),
+    ADMIN_READ_TIMEOUT_MS
+  );
+  Promise.resolve(request).then(
+    (value) => { window.clearTimeout(timeout); resolve(value); },
+    (error) => { window.clearTimeout(timeout); reject(error); }
+  );
+});
+
 const ManagerOfflineWarmup = React.lazy(() => import('./ManagerPortal'));
 const SupplierOfflineWarmup = React.lazy(() => import('./SupplierPortal'));
 const CustomerOfflineWarmup = React.lazy(() => import('./CustomerDashboard'));
@@ -63,11 +75,14 @@ const AdminPortal = ({ authenticatedUser = null }) => {
     users: {},
     settings: {}
   });
+  const [dashboardSnapshotSavedAt, setDashboardSnapshotSavedAt] = useState(null);
   const [selectedUsers, setSelectedUsers] = useState([]);
   const [showQuickRegister, setShowQuickRegister] = useState(false);
   const [showMoreNav, setShowMoreNav] = useState(false);
   const [moreNavPos, setMoreNavPos] = useState({ top: 0, right: 0 });
   const moreNavButtonRef = useRef(null);
+  const loadSystemDataRef = useRef(null);
+  const backendReachableRef = useRef(navigator.onLine);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const logoFileInputRef = useRef(null);
   const [adminForm, setAdminForm] = useState({
@@ -78,7 +93,12 @@ const AdminPortal = ({ authenticatedUser = null }) => {
   });
 
   useEffect(() => {
-    const updateOnlineState = () => setIsOnline(navigator.onLine);
+    const updateOnlineState = () => {
+      const online = navigator.onLine;
+      backendReachableRef.current = online;
+      setIsOnline(online);
+      if (online) loadSystemDataRef.current?.();
+    };
     window.addEventListener('online', updateOnlineState);
     window.addEventListener('offline', updateOnlineState);
     return () => {
@@ -979,101 +999,6 @@ const AdminPortal = ({ authenticatedUser = null }) => {
     }
   }, [currentAdmin.supermarket_id]);
 
-  // Load order statistics from Supabase
-  const loadOrderStats = useCallback(async () => {
-    try {
-      console.log('📊 Loading order statistics...');
-      
-      // Get total orders count
-      let totalCount = 0;
-      try {
-        const result = await supabase
-          .from('transactions')
-          .select('*', { count: 'exact', head: true });
-        totalCount = result.count || 0;
-        if (result.error) {
-          console.error('❌ Error getting total count:', result.error);
-        }
-      } catch (e) {
-        console.error('❌ Table does not exist:', e);
-        totalCount = 0;
-      }
-
-      // Get today's orders
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const todayISO = today.toISOString();
-      console.log('📅 Today ISO:', todayISO);
-      
-      let todayOrders = [];
-      let todayCount = 0;
-      try {
-        const result = await supabase
-          .from('transactions')
-          .select('*', { count: 'exact' })
-          .gte('created_at', todayISO);
-        todayOrders = result.data || [];
-        todayCount = result.count || 0;
-        if (result.error) {
-          console.error('❌ Error getting today orders:', result.error);
-        }
-      } catch (e) {
-        console.error('❌ Table does not exist:', e);
-        todayOrders = [];
-        todayCount = 0;
-      }
-      console.log(`📈 Today's orders: ${todayCount}, data:`, todayOrders);
-
-      // Get pending orders (from purchase_orders table)
-      const { count: pendingCount, error: pendingError } = await supabase
-        .from('purchase_orders')
-        .select('*', { count: 'exact', head: true })
-        .in('status', ['pending_approval', 'sent_to_supplier']);
-
-      if (pendingError) {
-        console.error('❌ Error getting pending orders:', pendingError);
-      }
-
-      // Get completed orders
-      let completedCount = 0;
-      try {
-        const result = await supabase
-          .from('transactions')
-          .select('*', { count: 'exact', head: true })
-          .eq('status', 'completed');
-        completedCount = result.count || 0;
-        if (result.error) {
-          console.error('❌ Error getting completed orders:', result.error);
-        }
-      } catch (e) {
-        console.error('❌ Table does not exist:', e);
-        completedCount = 0;
-      }
-
-      // Calculate today's revenue
-      const todayRevenue = todayOrders?.reduce((sum, order) => 
-        sum + (parseFloat(order.amount || order.total_amount || 0)), 0) || 0;
-
-      // SYNC: Also update realTimeData with order stats
-      setRealTimeData(prev => ({
-        ...prev,
-        todaysOrders: todayCount || 0,
-        dailyRevenue: Math.round(todayRevenue || 0)
-      }));
-
-      console.log('✅ Loaded order statistics:', {
-        total: totalCount,
-        today: todayCount,
-        pending: pendingCount,
-        completed: completedCount,
-        revenue: todayRevenue
-      });
-      console.log('🔄 SYNC: Updated realTimeData with todaysOrders:', todayCount, 'revenue:', Math.round(todayRevenue));
-    } catch (error) {
-      console.error('Error loading order statistics:', error);
-    }
-  }, []);
-
   // Load users when accessing user management or approvals
   useEffect(() => {
     // Only load when explicitly changing to these sections
@@ -1218,7 +1143,6 @@ const AdminPortal = ({ authenticatedUser = null }) => {
 
   useEffect(() => {
     loadSystemData();
-    loadOrderStats(); // Also load order stats immediately for dashboard metrics
     const stopRealTimeUpdates = initializeRealTimeUpdates();
     simulateWebSocketConnection();
     loadPortalConfiguration();
@@ -1233,7 +1157,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         realTimeListener();
       }
     };
-  }, [loadOrderStats]);
+  }, []);
 
   // Load portal configuration from server with fallback to localStorage
   const loadPortalConfiguration = async () => {
@@ -1278,8 +1202,10 @@ const AdminPortal = ({ authenticatedUser = null }) => {
 
   // Initialize real-time updates
   const initializeRealTimeUpdates = () => {
-    // Simulate real-time data updates every 5 seconds (cosmetic system metrics only)
+    // Stop mock metrics and activity while the backend is unreachable so the
+    // saved dashboard does not look like it is receiving live updates.
     const interval = setInterval(() => {
+      if (!navigator.onLine || !backendReachableRef.current) return;
       updateRealTimeData();
       generateRandomActivity();
     }, 5000);
@@ -1295,6 +1221,55 @@ const AdminPortal = ({ authenticatedUser = null }) => {
       clearInterval(orderStatsInterval);
     };
   };
+
+  const loadOrderStats = useCallback(async () => {
+    if (!navigator.onLine) return;
+    try {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const result = await withAdminReadTimeout(
+        supabase
+          .from('transactions')
+          .select('*')
+          .gte('created_at', today.toISOString()),
+        'Dashboard refresh'
+      );
+      if (result.error) throw result.error;
+      backendReachableRef.current = true;
+      setIsOnline(true);
+
+      const orders = result.data || [];
+      const revenue = orders.reduce(
+        (sum, order) => sum + (parseFloat(order.total_amount || order.amount || 0) || 0),
+        0
+      );
+      setRealTimeData((previous) => ({
+        ...previous,
+        todaysOrders: result.count || orders.length,
+        dailyRevenue: Math.round(revenue)
+      }));
+
+      const identity = getCachedIdentity();
+      if (identity?.role === 'admin' && identity.userId) {
+        const saved = await loadPortalSnapshot('admin', identity.userId, 'dashboard');
+        await savePortalSnapshot('admin', identity.userId, 'dashboard', {
+          ...(saved?.value || {}),
+          realTimeData: {
+            ...(saved?.value?.realTimeData || {}),
+            todaysOrders: result.count || orders.length,
+            dailyRevenue: Math.round(revenue)
+          }
+        });
+        setDashboardSnapshotSavedAt(Date.now());
+      }
+    } catch (error) {
+      if (isNetworkFailure(error)) {
+        backendReachableRef.current = false;
+        setIsOnline(false);
+      }
+      console.warn('[Admin offline dashboard] Could not refresh order totals:', error?.message || error);
+    }
+  }, []);
 
   // Simulate WebSocket connection for real-time updates
   const simulateWebSocketConnection = () => {
@@ -1375,25 +1350,47 @@ const AdminPortal = ({ authenticatedUser = null }) => {
 
   const loadSystemData = async () => {
     try {
-      setLoading(true);
-      
-      // Get all users from Supabase - skip RPC, use direct query for reliability
-      let allUsersData = null;
-      let usersError = null;
-      
-      // Direct query to users table (more reliable than RPC)
-      const usersResponse = await supabase
-        .from('users')
-        .select('*');
-      allUsersData = usersResponse.data;
-      usersError = usersResponse.error;
+      const identity = getCachedIdentity();
+      const dashboardUserId = identity?.role === 'admin'
+        ? identity.userId
+        : (authenticatedUser?.id || currentAdmin.auth_id || null);
+      const cachedDashboard = dashboardUserId
+        ? await loadPortalSnapshot('admin', dashboardUserId, 'dashboard')
+        : null;
 
-      if (usersError) {
-        console.warn('Error loading users:', usersError);
+      // Restore the last saved summary before contacting the server. It has
+      // no expiry, so an installed device can still open yesterday's or
+      // last month's dashboard when the connection is unavailable.
+      if (cachedDashboard?.value) {
+        setSystemData({
+          analytics: cachedDashboard.value.systemData?.analytics || {},
+          users: {},
+          settings: {}
+        });
+        setRealTimeData((previous) => ({
+          ...previous,
+          ...(cachedDashboard.value.realTimeData || {}),
+          recentActivities: []
+        }));
+        setDashboardSnapshotSavedAt(cachedDashboard.savedAt || null);
       }
 
+      if (!navigator.onLine) {
+        backendReachableRef.current = false;
+        setIsOnline(false);
+        return;
+      }
+      
+      // Get all users from Supabase - skip RPC, use direct query for reliability
+      // Direct query to users table (more reliable than RPC)
+      const usersResponse = await withAdminReadTimeout(
+        supabase.from('users').select('*'),
+        'Admin dashboard data'
+      );
+      if (usersResponse.error) throw usersResponse.error;
+
       // Calculate analytics from the users data
-      const users = allUsersData || [];
+      const users = usersResponse.data || [];
       const analytics = {
         users: {
           total: users.length,
@@ -1409,7 +1406,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         }
       };
 
-      setSystemData({
+      const nextSystemData = {
         analytics: analytics || {},
         users: {
           all: users,
@@ -1420,31 +1417,8 @@ const AdminPortal = ({ authenticatedUser = null }) => {
           customer: users.filter(u => u.role === 'customer')
         },
         settings: {}
-      });
-      
-      // Calculate revenue for "today" on initial load
-      try {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        
-        // Query transactions for today
-        const { data: transactions } = await supabase
-          .from('transactions')
-          .select('total_amount')
-          .gte('created_at', today.toISOString());
-        
-        const todayRevenue = transactions?.reduce((sum, t) => sum + (parseFloat(t.total_amount) || 0), 0) || 0;
-        
-        console.log(`✅ Calculated today's revenue from loadSystemData: UGX ${Math.round(todayRevenue)}`);
-        
-        setRealTimeData(prev => ({
-          ...prev,
-          dailyRevenue: Math.round(todayRevenue),
-          revenueLabel: 'Today'
-        }));
-      } catch (error) {
-        console.error('Error calculating initial revenue:', error);
-      }
+      };
+      setSystemData(nextSystemData);
       
       // Calculate real-time dashboard analytics
       const totalUsers = users.length;
@@ -1459,32 +1433,27 @@ const AdminPortal = ({ authenticatedUser = null }) => {
       // Get pending approvals - use direct query instead of RPC
       const pendingApprovals = users.filter(u => !u.is_active || u.status === 'pending').length;
       
-      // Get today's orders count and revenue from transactions table
-      // Using the same logic as loadOrderStats() for consistency
+      // Get today's orders and revenue once. A bounded read means a weak
+      // connection cannot keep the dashboard's refresh state open forever.
       const todayDate = new Date();
       todayDate.setHours(0, 0, 0, 0);
       const todayISO = todayDate.toISOString();
-      
-      let transactionsData = [];
-      let todaysOrders = 0;
-      let dailyRevenue = 0;
-      
-      try {
-        const transResponse = await supabase
+      const transResponse = await withAdminReadTimeout(
+        supabase
           .from('transactions')
           .select('*')
-          .gte('created_at', todayISO);
-        transactionsData = transResponse.data || [];
-        todaysOrders = transResponse.count || transactionsData.length || 0;
-        dailyRevenue = transactionsData?.reduce((sum, trans) => 
-          sum + (parseFloat(trans.total_amount || trans.amount || 0)), 0) || 0;
-        console.log(`✅ Loaded ${todaysOrders} transactions for today from loadSystemData`);
-      } catch (error) {
-        console.warn('Failed to get transactions:', error);
-        transactionsData = [];
-        todaysOrders = 0;
-        dailyRevenue = 0;
-      }
+          .gte('created_at', todayISO),
+        'Dashboard order totals'
+      );
+      if (transResponse.error) throw transResponse.error;
+      const transactionsData = transResponse.data || [];
+      const todaysOrders = transResponse.count || transactionsData.length;
+      const dailyRevenue = transactionsData.reduce(
+        (sum, trans) => sum + (parseFloat(trans.total_amount || trans.amount || 0) || 0),
+        0
+      );
+      backendReachableRef.current = true;
+      setIsOnline(true);
       
       // Get recent activities (last 10 user actions)
       const recentActivities = users
@@ -1498,9 +1467,10 @@ const AdminPortal = ({ authenticatedUser = null }) => {
           role: u.role
         }));
       
-      // Update real-time dashboard data
-      setRealTimeData(prev => ({
-        ...prev,
+      // Keep the live dashboard current and save only aggregate data for
+      // offline use. User rows and recent activity can contain personal data.
+      const nextRealTimeData = {
+        ...realTimeData,
         activeUsers,
         todaysOrders,
         dailyRevenue: Math.round(dailyRevenue),
@@ -1518,17 +1488,31 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         recentActivities,
         systemHealth: users.length > 0 ? 99.9 : 100, // Simple health calculation
         failedAttempts: 0 // Would need auth logs to track this
-      }));
+      };
+      setRealTimeData(nextRealTimeData);
+
+      if (dashboardUserId) {
+        await savePortalSnapshot('admin', dashboardUserId, 'dashboard', {
+          systemData: { analytics: nextSystemData.analytics },
+          realTimeData: { ...nextRealTimeData, recentActivities: [] }
+        });
+        setDashboardSnapshotSavedAt(Date.now());
+      }
       
       console.log(`✅ Loaded ${users.length} users from Supabase`);
       console.log(`📊 Dashboard Analytics: ${activeUsers} active, ${todaysOrders} orders today, UGX ${Math.round(dailyRevenue)} revenue`);
     } catch (error) {
+      if (isNetworkFailure(error)) {
+        backendReachableRef.current = false;
+        setIsOnline(false);
+        console.warn('[Admin offline dashboard] Showing the last saved dashboard:', error?.message || error);
+        return;
+      }
       console.error('Error loading system data:', error);
       notificationService.show('Failed to load system data', 'error');
-    } finally {
-      setLoading(false);
     }
   };
+  loadSystemDataRef.current = loadSystemData;
 
   // Approve a user
   const approveUser = async (userId, userName, userEmail, userRole = null) => {
@@ -5885,6 +5869,16 @@ const AdminPortal = ({ authenticatedUser = null }) => {
           { label: 'Security', icon: FiLock, onClick: () => setActiveSection('security') }
         ]}
       />
+
+      {!isOnline && (
+        <div role="status" className="mx-auto mt-3 max-w-7xl rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-sm">
+          <strong>Internet connection unavailable.</strong>{' '}
+          {dashboardSnapshotSavedAt
+            ? `Showing the saved dashboard from ${new Date(dashboardSnapshotSavedAt).toLocaleString()}. `
+            : 'No dashboard snapshot has been saved on this device yet. '}
+          Server updates need a connection.
+        </div>
+      )}
 
       {isAdmin && isOnline && (
         <div aria-hidden="true" className="hidden">

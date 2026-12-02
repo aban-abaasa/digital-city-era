@@ -1,4 +1,4 @@
-const CACHE_NAME = 'supermartkera-v10';
+const CACHE_NAME = 'supermartkera-v11';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -6,6 +6,7 @@ const APP_SHELL = [
   '/asset-manifest.json',
   '/manifest.webmanifest',
   '/images/supermarketera-apk.jpg',
+  '/app-icon.svg',
   '/icons/supermarketera-192.png',
   '/icons/supermarketera-512.png'
 ];
@@ -13,6 +14,50 @@ const APP_SHELL = [
 // How long a non-navigation same-origin request may wait before using its
 // saved copy. Navigations serve the saved app shell immediately below.
 const NETWORK_TIMEOUT_MS = 5000;
+const PRECACHE_TIMEOUT_MS = 12000;
+const PRECACHE_CONCURRENCY = 4;
+const PRECACHE_ATTEMPTS = 3;
+
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function fetchWithTimeout(url, init = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), PRECACHE_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchWithRetry(url, init = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < PRECACHE_ATTEMPTS; attempt += 1) {
+    try {
+      return await fetchWithTimeout(url, init);
+    } catch (error) {
+      lastError = error;
+      if (attempt + 1 < PRECACHE_ATTEMPTS) await wait(500 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
+
+async function fetchAndCache(cache, url, init = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < PRECACHE_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetchWithTimeout(url, init);
+      if (!response.ok) throw new Error('Could not save app file: ' + response.status);
+      await cache.put(url, response);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt + 1 < PRECACHE_ATTEMPTS) await wait(500 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
 
 function unavailableResponse(request) {
   const headers = { 'Cache-Control': 'no-store' };
@@ -34,14 +79,14 @@ self.addEventListener('install', (event) => {
     // Cache shell entries independently. Cache.addAll() rejects the whole
     // batch when one optional image or deployment file is missing, which can
     // otherwise leave an installed phone with no offline document at all.
-    await Promise.allSettled(APP_SHELL.map(async (url) => {
-      const response = await fetch(new Request(url, { cache: 'reload' }));
-      if (response.ok) await cache.put(url, response);
-    }));
+    await Promise.allSettled(APP_SHELL.map((url) => fetchAndCache(cache, url, { cache: 'reload' })));
     // Do not activate this worker until every app chunk is on the device.
     // Otherwise a phone can receive the new shell, lose its connection, and
     // be left with an empty page when it tries to open a lazy-loaded portal.
     await precacheApp({ requireComplete: true, pruneStale: false });
+    if (!(await cache.match('/index.html')) && !(await cache.match('/'))) {
+      throw new Error('Could not save the app shell for offline use.');
+    }
   })());
   self.skipWaiting();
 });
@@ -57,10 +102,10 @@ self.addEventListener('activate', (event) => {
 // The cashier portal asks for this once it has loaded online. Runtime caching
 // below only saves the chunks a session happened to open, so a lazily-loaded
 // modal never opened before going offline would be missing. asset-manifest.json
-// (written at build time, see vite.config.js) lists every JS/CSS file of this
-// build; this stores all of them, and drops files from older builds.
+// (written at build time, see vite.config.js) lists every bundled browser
+// asset; this stores all of them, and drops files from older builds.
 async function precacheApp({ requireComplete = false, pruneStale = true } = {}) {
-  const response = await fetch('/asset-manifest.json', { cache: 'no-store' });
+  const response = await fetchWithRetry('/asset-manifest.json', { cache: 'no-store' });
   if (!response.ok) {
     if (requireComplete) throw new Error(`Could not load the app asset manifest: ${response.status}`);
     return;
@@ -76,12 +121,25 @@ async function precacheApp({ requireComplete = false, pruneStale = true } = {}) 
 
   const cacheFile = async (file) => {
     if (await cache.match(file)) return; // content-hashed name: same name = same bytes
-    const asset = await fetch(file);
-    if (!asset.ok) throw new Error(`Could not save app asset ${file}: ${asset.status}`);
-    await cache.put(file, asset);
+    await fetchAndCache(cache, file);
   };
-  if (requireComplete) await Promise.all(files.map(cacheFile));
-  else await Promise.allSettled(files.map(cacheFile));
+
+  let nextFile = 0;
+  const failures = [];
+  const workers = Array.from({ length: Math.min(PRECACHE_CONCURRENCY, files.length) }, async () => {
+    while (nextFile < files.length) {
+      const file = files[nextFile++];
+      try {
+        await cacheFile(file);
+      } catch (error) {
+        failures.push({ file, error });
+      }
+    }
+  });
+  await Promise.all(workers);
+  if (requireComplete && failures.length) {
+    throw new Error('Could not save all app files for offline use. ' + failures[0].file);
+  }
 
   if (!pruneStale) return;
 
@@ -109,18 +167,28 @@ async function networkFirst(request) {
       return unavailableResponse(request);
     }
   }
-  const network = fetch(request).then((response) => {
+  const controller = new AbortController();
+  const network = fetch(request, { signal: controller.signal }).then((response) => {
     if (response.ok) cache.put(request, response.clone()).catch(() => undefined);
     return response;
   });
   network.catch(() => undefined); // if the timeout below wins, don't leave this as an unhandled rejection
 
+  let timeoutId;
   try {
-    return await Promise.race([
+    const response = await Promise.race([
       network,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('slow network')), NETWORK_TIMEOUT_MS))
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          reject(new Error('slow network'));
+        }, NETWORK_TIMEOUT_MS);
+      })
     ]);
+    clearTimeout(timeoutId);
+    return response;
   } catch {
+    clearTimeout(timeoutId);
     let cached;
     try {
       cached = await cache.match(request)
@@ -130,13 +198,9 @@ async function networkFirst(request) {
       // Continue with the network result if this device cannot read its cache.
     }
     if (cached) return cached;
-    // Keep waiting for the original request after a slow-network timeout, but
-    // never let an offline rejection escape respondWith() as a failed FetchEvent.
-    try {
-      return await network;
-    } catch {
-      return unavailableResponse(request);
-    }
+    // Stop waiting once the offline deadline expires. A slow original fetch
+    // must not keep a screen or lazy-loaded page stuck indefinitely.
+    return unavailableResponse(request);
   }
 }
 
