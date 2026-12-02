@@ -36,7 +36,7 @@
           const screen = document.createElement('main');
           screen.setAttribute('role', 'alert');
           screen.style.cssText = 'box-sizing:border-box;min-height:100dvh;padding:12vh 24px 32px;background:#061510;color:#ecfdf5;font:16px system-ui,sans-serif;text-align:center';
-          screen.innerHTML = '<h1 style="color:#f5dfa0;font-size:24px">App did not finish loading</h1><p style="max-width:32rem;margin:16px auto;line-height:1.6">If this phone is offline, connect once and reopen the app so it can save the files needed for offline use.</p>';
+          screen.innerHTML = '<h1 style="color:#f5dfa0;font-size:24px">App is taking longer to start</h1><p style="max-width:32rem;margin:16px auto;line-height:1.6">Check your connection and try reloading. For offline use, first open the app while connected and let it finish loading.</p>';
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = 'Reload app';
@@ -45,7 +45,10 @@
           screen.appendChild(button);
           root.replaceChildren(screen);
         };
-        window.setTimeout(showBootFailure, 10000);
+        // The entry bundle is large and some installed tills run on slow mobile
+        // data. Give it time to finish before replacing the app with this retry
+        // screen.
+        window.setTimeout(showBootFailure, 30000);
 
         if ('serviceWorker' in navigator) {
           navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -53,7 +56,6 @@
             window.__SUPERMARTKERA_SW_REFRESHING = true;
             window.location.reload();
           });
-          navigator.serviceWorker.register('/sw.js').catch(() => undefined);
         }
       })();
     </script>
