@@ -152,13 +152,25 @@ const server = createServer(async (request, response) => {
     }
     return;
   }
-  if (request.method !== 'POST' || !['/login', '/bootstrap-owner'].includes(request.url)) {
+  if (request.method !== 'POST' || !['/login', '/bootstrap-owner', '/verify-receipt-privacy-pin'].includes(request.url)) {
     sendJson(response, 404, { success: false, error: 'Not found.' });
     return;
   }
 
   try {
     const body = await readJson(request);
+    if (request.url === '/verify-receipt-privacy-pin') {
+      const result = await rpc('business_local_verify_receipt_privacy_pin', {
+        p_business_id: businessId,
+        p_pin: body.pin,
+      }, localAnonKey);
+      if (!result?.success) {
+        sendJson(response, 401, result || { success: false, error: 'Incorrect Admin PIN.' });
+        return;
+      }
+      sendJson(response, 200, result);
+      return;
+    }
     if (request.url === '/bootstrap-owner') {
       if (!safeEqual(body.setupToken, setupToken)) {
         sendJson(response, 401, { success: false, error: 'The one-time Admin setup code is invalid.' });

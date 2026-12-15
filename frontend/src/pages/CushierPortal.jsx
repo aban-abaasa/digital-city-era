@@ -12,7 +12,7 @@ import {
   FiShoppingCart, FiTag, FiHash, FiImage, FiInfo, FiHelpCircle,
   FiBarChart, FiPieChart, FiActivity, FiGift, FiNavigation,
   FiX, FiXCircle, FiCheck, FiPercent, FiPhone, FiWifi, FiGlobe, FiCamera,
-  FiSun, FiMoon, FiServer
+  FiSun, FiMoon, FiServer, FiLock
 } from 'react-icons/fi';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -32,6 +32,11 @@ import BatchPickerModal from '../components/BatchPickerModal';
 import { groupBatchesByProduct, sellableBatches, batchLabel } from '../utils/productBatches';
 import transactionService from '../services/transactionService';
 import cashierOrdersService from '../services/cashierOrdersService';
+import {
+  getReceiptPrivacyPinStatus,
+  validateReceiptPrivacyPin,
+  verifyReceiptPrivacyPin,
+} from '../services/receiptPrivacyService';
 import { queueSale, initPosOfflineSync, onSyncStateChange, getPendingSalesCount, generateTransactionId } from '../services/posOfflineQueue';
 import {
   saveCatalog, loadCatalog, saveCachedProfile, loadCachedProfile,
@@ -136,6 +141,12 @@ const CashierPortal = () => {
   // 🧾 RECEIPT & TRANSACTION HISTORY
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [receiptData, setReceiptData] = useState(null);
+  const [receiptAccessGranted, setReceiptAccessGranted] = useState(false);
+  const [showReceiptPinModal, setShowReceiptPinModal] = useState(false);
+  const [receiptPin, setReceiptPin] = useState('');
+  const [receiptPinError, setReceiptPinError] = useState('');
+  const [receiptPinBusy, setReceiptPinBusy] = useState(false);
+  const [receiptPinConfigured, setReceiptPinConfigured] = useState(null);
   
   // � CASHIER ORDERS & TILL SUPPLIES
   const [showOrderModal, setShowOrderModal] = useState(false);
@@ -249,6 +260,30 @@ const CashierPortal = () => {
       loyaltyProgram: true
     }
   });
+
+  // Receipt history is deliberately re-locked whenever the cashier leaves
+  // the protected tab. A manager/admin must authorize each visit on a shared
+  // till, so a cashier cannot return later and browse the previous cashier's
+  // receipts.
+  useEffect(() => {
+    let alive = true;
+    setReceiptAccessGranted(false);
+    setReceiptPinConfigured(null);
+    setReceiptPinError('');
+    setRecentTransactions([]);
+    if (!cashierProfile?.supermarket_id) return undefined;
+
+    getReceiptPrivacyPinStatus(cashierProfile.supermarket_id)
+      .then((result) => {
+        if (!alive) return;
+        setReceiptPinConfigured(result?.success ? Boolean(result.configured) : false);
+      })
+      .catch(() => {
+        if (alive) setReceiptPinConfigured(false);
+      });
+
+    return () => { alive = false; };
+  }, [cashierProfile?.supermarket_id]);
 
   // Profile Picture Upload States
   const [uploadingProfilePic, setUploadingProfilePic] = useState(false);
@@ -1174,6 +1209,51 @@ const CashierPortal = () => {
     setShowAvatarMenu(prev => !prev);
   };
 
+  const handleReceiptTabSelect = (nextTab) => {
+    if (nextTab === 'transactions' && !receiptAccessGranted) {
+      setReceiptPin('');
+      setReceiptPinError('');
+      setShowReceiptPinModal(true);
+      return;
+    }
+
+    if (nextTab !== 'transactions') {
+      setReceiptAccessGranted(false);
+      setReceiptPin('');
+      setReceiptPinError('');
+      setRecentTransactions([]);
+    }
+    setActiveTab(nextTab);
+  };
+
+  const unlockReceiptHistory = async (event) => {
+    event?.preventDefault?.();
+    setReceiptPinError('');
+    if (!validateReceiptPrivacyPin(receiptPin, supabaseConfig.localBusinessServer)) {
+      setReceiptPinError(supabaseConfig.localBusinessServer
+        ? 'Enter the manager/admin PIN (6-12 digits).'
+        : 'Enter the manager/admin PIN (4-6 digits).');
+      return;
+    }
+
+    setReceiptPinBusy(true);
+    try {
+      const result = await verifyReceiptPrivacyPin(cashierProfile?.supermarket_id, receiptPin);
+      if (!result?.success || result?.verified === false) {
+        setReceiptPinError(result?.error || 'That manager/admin PIN was not accepted.');
+        return;
+      }
+      setReceiptAccessGranted(true);
+      setShowReceiptPinModal(false);
+      setReceiptPin('');
+      setActiveTab('transactions');
+    } catch (error) {
+      setReceiptPinError(error.message || 'Could not verify the manager/admin PIN.');
+    } finally {
+      setReceiptPinBusy(false);
+    }
+  };
+
   const handleLogout = async () => {
     if (!window.confirm('Are you sure you want to logout?')) return;
     if (supabaseConfig.localBusinessServer) {
@@ -1210,7 +1290,9 @@ const CashierPortal = () => {
       try {
         const { data, error } = await supabase
           .from('transactions')
-          .select('*')
+          // Dashboard performance needs totals only; never preload receipt
+          // items/customer data while the receipt-history lock is closed.
+          .select('total_amount, payment_method, created_at')
           .eq('cashier_id', user.id)
           .gte('created_at', today.toISOString())
           .lt('created_at', tomorrow.toISOString());
@@ -1260,54 +1342,6 @@ const CashierPortal = () => {
       }
     } catch (error) {
       console.error('Error loading performance metrics:', error);
-    }
-  };
-
-  // Load Recent Transactions from Supabase
-  const loadRecentTransactions = async () => {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      // Get last 5 transactions
-      let transactions = [];
-      try {
-        const { data, error } = await supabase
-          .from('transactions')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(5);
-        if (!error) transactions = data || [];
-      } catch (e) {
-        console.warn('⚠️ Transactions table not available');
-      }
-
-      if (!transactions || transactions.length === 0) {
-        return;
-      }
-
-      const formatted = transactions.map(t => ({
-          id: t?.transaction_id || t?.id || '',
-          customer: t?.customer_name || t?.customer || 'Customer',
-          amount: t?.total_amount || t?.amount || 0,
-          items: t?.items_count || 0,
-          time: t?.created_at ? new Date(t.created_at).toLocaleTimeString('en-UG', { 
-            hour: '2-digit', 
-            minute: '2-digit' 
-          }) : 'N/A',
-          method: t?.payment_method === 'mtn_momo' ? 'MTN MoMo' :
-                 t?.payment_method === 'airtel_money' ? 'Airtel Money' :
-                 t?.payment_method === 'cash' ? 'Cash' :
-                 t?.payment_method === 'card' ? 'Visa Card' :
-                 t?.payment_method || 'Cash',
-          status: t?.status || 'completed',
-          currency: 'UGX'
-        }));
-        
-        setRecentTransactions(formatted);
-        console.log('✅ Loaded recent transactions:', formatted.length);
-    } catch (error) {
-      console.error('Error loading recent transactions:', error);
     }
   };
 
@@ -1583,7 +1617,6 @@ const CashierPortal = () => {
   // Load Dashboard Data
   const loadDashboardData = () => {
     loadPerformanceMetrics();
-    loadRecentTransactions();
     loadTopProducts();
     loadNotifications();
     loadDailyTasks();
@@ -3398,8 +3431,15 @@ const CashierPortal = () => {
       {/* Recent Transactions & Top Products - Responsive Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
         <div className="bg-white rounded-lg md:rounded-xl p-4 md:p-6 shadow-lg">
-          <h3 className="text-lg md:text-xl font-bold text-gray-900 mb-4 md:mb-6">💳 Recent Transactions (Real-time from Supabase)</h3>
-          <div className="space-y-2 md:space-y-3 max-h-96 overflow-y-auto">
+          <h3 className="text-lg md:text-xl font-bold text-gray-900 mb-4 md:mb-6">💳 Recent Transactions</h3>
+          {!receiptAccessGranted ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-8 text-center">
+              <FiLock className="mx-auto mb-3 h-10 w-10 text-slate-400" />
+              <p className="font-semibold text-slate-800">Manager/admin PIN required</p>
+              <p className="mt-1 text-sm text-slate-500">Receipt history stays hidden on this cashier till.</p>
+            </div>
+          ) : (
+            <div className="space-y-2 md:space-y-3 max-h-96 overflow-y-auto">
             {recentTransactions.length > 0 ? (
               recentTransactions.map((transaction) => (
                 <div key={transaction.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-3 md:p-4 border rounded-lg hover:shadow-md transition-all duration-300">
@@ -3436,7 +3476,8 @@ const CashierPortal = () => {
                 <p className="text-xs md:text-sm text-gray-400">Start processing sales to see them here</p>
               </div>
             )}
-          </div>
+            </div>
+          )}
         </div>
 
         <div className="bg-white rounded-lg md:rounded-xl p-4 md:p-6 shadow-lg">
@@ -4159,7 +4200,7 @@ const CashierPortal = () => {
       <PortalTabNavigator
         tabs={tabs.map((t) => (t.id === 'notifications' ? { ...t, badge: unreadNotificationsCount } : t))}
         activeTab={activeTab}
-        onSelect={setActiveTab}
+        onSelect={handleReceiptTabSelect}
         name={cashierProfile.name}
         email={cashierProfile.email}
         initial={(cashierProfile.name || 'C').charAt(0).toUpperCase()}
@@ -4175,7 +4216,7 @@ const CashierPortal = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-28 sm:pb-8">
         {activeTab === 'pos' && renderPOS()}
         {activeTab === 'dashboard' && renderDashboard()}
-        {activeTab === 'transactions' && (
+        {activeTab === 'transactions' && receiptAccessGranted && (
           <div className="animate-fadeInUp">
             <div className="mb-6">
               <h2 className="text-3xl font-bold text-gray-900 mb-2 flex items-center">
@@ -4186,7 +4227,7 @@ const CashierPortal = () => {
             <TransactionHistory
               cashierId={cashierProfile?.user_id || cashierProfile?.id}
               supermarketId={cashierProfile?.supermarket_id}
-              allowCloseDay
+              allowCloseDay={receiptAccessGranted}
             />
           </div>
         )}
@@ -4200,6 +4241,53 @@ const CashierPortal = () => {
           </div>
         )}
       </div>
+
+      {/* Manager/admin authorization for receipt history and day closing */}
+      {showReceiptPinModal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="receipt-pin-title">
+          <form onSubmit={unlockReceiptHistory} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl sm:p-8">
+            <div className="mb-5 flex items-start gap-3">
+              <div className="rounded-xl bg-slate-100 p-3 text-slate-700"><FiLock className="h-6 w-6" /></div>
+              <div>
+                <h2 id="receipt-pin-title" className="text-xl font-bold text-slate-900">Manager/admin PIN required</h2>
+                <p className="mt-1 text-sm text-slate-600">Receipt history and closing the cashier day are protected on this till.</p>
+              </div>
+            </div>
+            <label className="block">
+              <span className="mb-2 block text-sm font-semibold text-slate-700">Enter manager/admin PIN</span>
+              <input
+                autoFocus
+                type="password"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={supabaseConfig.localBusinessServer ? 12 : 6}
+                value={receiptPin}
+                onChange={(event) => setReceiptPin(event.target.value.replace(/\D/g, '').slice(0, supabaseConfig.localBusinessServer ? 12 : 6))}
+                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-lg tracking-[0.35em] outline-none focus:border-slate-700 focus:ring-2 focus:ring-slate-200"
+                placeholder={supabaseConfig.localBusinessServer ? '6-12 digits' : '4-6 digits'}
+                disabled={receiptPinBusy}
+              />
+            </label>
+            {receiptPinConfigured === false && (
+              <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">A manager/admin must set the receipt history PIN before a cashier can open this page.</p>
+            )}
+            {receiptPinError && <p className="mt-3 text-sm font-medium text-red-700" role="alert">{receiptPinError}</p>}
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                className="rounded-xl border border-slate-300 px-4 py-2.5 font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => { setShowReceiptPinModal(false); setReceiptPin(''); setReceiptPinError(''); }}
+                disabled={receiptPinBusy}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="rounded-xl bg-slate-800 px-4 py-2.5 font-semibold text-white hover:bg-slate-900 disabled:opacity-60" disabled={receiptPinBusy}>
+                {receiptPinBusy ? 'Checking…' : 'Unlock receipts'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Payment Modal */}
       {paymentModal && (

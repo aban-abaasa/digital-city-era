@@ -552,6 +552,79 @@ BEGIN
 END;
 $$;
 
+-- Cashier receipt history is protected by an existing active local Admin PIN.
+-- This endpoint deliberately does not create or replace the cashier session.
+CREATE OR REPLACE FUNCTION public.business_local_verify_receipt_privacy_pin(
+  p_business_id UUID,
+  p_pin TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_throttle public.business_local_login_throttles%ROWTYPE;
+  v_valid_pin BOOLEAN := false;
+  v_attempts INTEGER;
+BEGIN
+  IF p_business_id IS NULL OR COALESCE(p_pin, '') !~ '^[0-9]{6,12}$' THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Invalid Admin PIN.');
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('business-local-receipts:' || p_business_id::TEXT, 0));
+  SELECT * INTO v_throttle
+  FROM public.business_local_login_throttles
+  WHERE business_id = p_business_id AND username = '__receipt_history_pin__'
+  FOR UPDATE;
+
+  IF FOUND AND v_throttle.locked_until > now() THEN
+    RETURN jsonb_build_object('success', false, 'locked', true, 'error', 'Receipt history is temporarily locked. Try again later.');
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.business_local_staff
+    WHERE business_id = p_business_id
+      AND role = 'admin'
+      AND is_active
+      AND extensions.crypt(p_pin, pin_hash) = pin_hash
+  ) INTO v_valid_pin;
+
+  IF v_valid_pin THEN
+    DELETE FROM public.business_local_login_throttles
+    WHERE business_id = p_business_id AND username = '__receipt_history_pin__';
+    RETURN jsonb_build_object('success', true, 'verified', true, 'configured', true);
+  END IF;
+
+  INSERT INTO public.business_local_login_throttles (
+    business_id, username, failed_attempts, last_attempt_at
+  ) VALUES (p_business_id, '__receipt_history_pin__', 1, now())
+  ON CONFLICT (business_id, username) DO UPDATE
+    SET failed_attempts = CASE
+          WHEN public.business_local_login_throttles.last_attempt_at < now() - interval '15 minutes' THEN 1
+          ELSE public.business_local_login_throttles.failed_attempts + 1
+        END,
+        locked_until = CASE
+          WHEN public.business_local_login_throttles.last_attempt_at < now() - interval '15 minutes' THEN NULL
+          WHEN public.business_local_login_throttles.failed_attempts + 1 >= 3 THEN now() + interval '30 minutes'
+          ELSE public.business_local_login_throttles.locked_until
+        END,
+        last_attempt_at = now()
+  RETURNING * INTO v_throttle;
+
+  v_attempts := v_throttle.failed_attempts;
+  RETURN jsonb_build_object(
+    'success', false,
+    'verified', false,
+    'attemptsRemaining', greatest(0, 3 - v_attempts),
+    'error', CASE WHEN v_attempts >= 3
+      THEN 'Receipt history is temporarily locked. Try again later.'
+      ELSE 'Incorrect Admin PIN.' END
+  );
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.business_local_list_staff()
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -651,11 +724,13 @@ $$;
 DROP FUNCTION IF EXISTS public.business_local_bootstrap_owner(UUID, TEXT, TEXT, TEXT);
 REVOKE ALL ON FUNCTION public.business_local_bootstrap_owner(UUID, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.business_local_authenticate_staff(UUID, TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.business_local_verify_receipt_privacy_pin(UUID, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.business_local_list_staff() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.business_local_create_staff(TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.business_local_set_staff_active(UUID, BOOLEAN) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.business_local_bootstrap_owner(UUID, TEXT, TEXT, TEXT, TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION public.business_local_authenticate_staff(UUID, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.business_local_verify_receipt_privacy_pin(UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.business_local_list_staff() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.business_local_create_staff(TEXT, TEXT, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.business_local_set_staff_active(UUID, BOOLEAN) TO authenticated;

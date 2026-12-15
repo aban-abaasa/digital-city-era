@@ -5,6 +5,7 @@ import {
 } from 'react-icons/fi';
 import { supabase } from '../../services/supabase';
 import { reverseGeocodeCountry } from '../../vendor/mybodaguy/services/geocodeService';
+import ReceiptPrivacyPinSettings from '../ReceiptPrivacyPinSettings';
 import './AdminStoreSettings.css';
 
 // Leaflet only loads when someone actually opens the map editor.
@@ -510,6 +511,10 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
             onChange={saveReceiptQrPreference}
           />
         </div>
+      </Section>
+
+      <Section id="receipt-privacy" title="Receipt history privacy" hint="Keep cashier receipt history and day closing under manager/admin control.">
+        <ReceiptPrivacyPinSettings supermarketId={supermarketId} />
       </Section>
 
       <details className="ass-card ass-supplier-disclosure" aria-labelledby="supplier-stock-title">

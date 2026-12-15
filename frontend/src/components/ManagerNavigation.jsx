@@ -2,7 +2,7 @@
 import React from 'react';
 import PortalTabNavigator from './PortalTabNavigator';
 import {
-  FiBarChart, FiTruck, FiDollarSign, FiBriefcase
+  FiBarChart, FiTruck, FiDollarSign, FiBriefcase, FiLock
 } from 'react-icons/fi';
 
 const ManagerNavigation = ({ activeTab, setActiveTab, name, email }) => {
@@ -32,6 +32,14 @@ const ManagerNavigation = ({ activeTab, setActiveTab, name, email }) => {
       ugandaEmoji: '🏢'
     },
     {
+      id: 'receipt-privacy',
+      label: 'Receipt Privacy',
+      icon: FiLock,
+      description: 'Protect cashier history and day closing',
+      color: 'from-slate-600 to-slate-800',
+      ugandaEmoji: '🔒'
+    },
+    {
       id: 'ican-wallet',
       label: 'IcanEra Wallet',
       icon: FiDollarSign,
@@ -55,6 +63,7 @@ const ManagerNavigation = ({ activeTab, setActiveTab, name, email }) => {
         { id: 'overview', label: 'Dashboard' },
         { id: 'supplies', label: 'Supplies' },
         { id: 'business-operations', label: 'Payroll' },
+        { id: 'receipt-privacy', label: 'Privacy' },
         { id: 'ican-wallet', label: 'Wallet' }
       ]}
     />

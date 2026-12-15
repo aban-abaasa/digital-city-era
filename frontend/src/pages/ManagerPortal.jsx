@@ -35,6 +35,7 @@ import useSupermarketBranding from '../hooks/useSupermarketBranding';
 import PortalHeader from '../components/PortalHeader';
 import ProfileModal from '../components/ProfileModal';
 import BusinessOperationsHub from '../components/BusinessOperationsHub';
+import ReceiptPrivacyPinSettings from '../components/ReceiptPrivacyPinSettings';
 import { PRODUCT_OF_HTML, PRODUCT_OF_TEXT } from '../constants/brand';
 import '../styles/supermartkera-portals.css';
 import { useBackLayer } from '../hooks/useBackLayer';
@@ -10688,6 +10689,18 @@ SUPERMARTKERA Uganda Management Team
                 businessName={branding.name}
               />
             )}
+
+          {activeTab === 'receipt-privacy' && (
+            <div className="mx-auto max-w-3xl animate-fadeInUp">
+              <div className="mb-6">
+                <h1 className="text-2xl font-bold text-slate-900">Receipt history privacy</h1>
+                <p className="mt-1 text-slate-600">Set the manager/admin PIN required before a cashier can view receipts or close the day.</p>
+              </div>
+              <div className="rounded-2xl bg-white p-5 shadow-lg sm:p-7">
+                <ReceiptPrivacyPinSettings supermarketId={branding.supermarketId || managerProfile.supermarket_id} />
+              </div>
+            </div>
+          )}
 
           {activeTab === 'supplies' && (
             <div>
