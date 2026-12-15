@@ -103,11 +103,12 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         cachedIdentityMatchesSession = Boolean(
           cachedIdentity?.userId && (!storedUserId || storedUserId === cachedIdentity.userId)
         );
-        // This identity was verified online and is tied to the Supabase
-        // session on this device. Use it for navigation immediately; phones
-        // can report online while Wi-Fi has no internet, and role switching
-        // should not wait for an auth refresh or a users-table lookup.
-        if (cachedIdentityMatchesSession && cachedIdentity.role) {
+        // The cache is the offline fallback. When the browser is online,
+        // verify the current users.role first: a customer can become a
+        // supplier (or another role can change) while this cached value is
+        // still old, and trusting it would redirect the user away from the
+        // portal they just opened.
+        if (!navigator.onLine && cachedIdentityMatchesSession && cachedIdentity.role) {
           if (!active) return;
           finishWithDecision(true, cachedIdentity.role);
           return;
