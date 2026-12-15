@@ -3,7 +3,7 @@ import '../styles/classic-auth.css';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabase';
 import { notificationService } from '../services/notificationService';
-import { getCachedIdentity } from '../services/posOfflineCache';
+import { getCachedIdentity, saveCachedIdentity } from '../services/posOfflineCache';
 import './SupplierAuth.css';
 
 /**
@@ -332,6 +332,16 @@ const SupplierAuth = () => {
         p_existing_business_profile_id: selectedBusinessProfileId || null
       });
       if (businessErr) throw businessErr;
+
+      // The supplier route checks this synchronous identity cache before it
+      // performs its live role lookup. Update it now so a customer who has
+      // just been upgraded is not immediately redirected back to customer
+      // dashboard on the first navigation.
+      saveCachedIdentity({
+        userId: user.id,
+        email: user.email,
+        role: 'supplier'
+      });
 
       notificationService.show('🎉 Supplier account ready! Apply to supermarkets inside your portal to receive orders.', 'success', 5000);
       navigate('/supplier-portal');
