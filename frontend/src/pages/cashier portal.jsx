@@ -502,7 +502,9 @@ const CashierPortal = () => {
       const { data: productsData, error: productsError } = await fetchAllRows(() => supabase
         .from('products')
         .select(productColumns)
-        .eq('is_active', true)
+        // Admin Inventory treats legacy NULL status values as active. Keep
+        // those products available to POS while excluding explicit false.
+        .or('is_active.eq.true,is_active.is.null')
         // Strict tenant isolation: only this exact supermarket's products.
         .eq('supermarket_id', supermarketId)
         .order('id'));

@@ -504,7 +504,10 @@ const CashierPortal = () => {
             .from('business_local_catalog')
             .select('product_id, name, sku, barcode, price, selling_price, tax_rate, tax_included, category_id, inventory_mode, is_active, current_stock, reserved_stock')
             .eq('business_id', supermarketId)
-            .eq('is_active', true),
+            // Admin inventory treats legacy NULL status values as active.
+            // Keep those products available to POS while still excluding
+            // products explicitly deactivated by the admin.
+            .or('is_active.eq.true,is_active.is.null'),
           'product_id'
         );
 
@@ -557,7 +560,9 @@ const CashierPortal = () => {
           fetchAllRows(() => supabase
             .from('products')
         .select('id, name, price, selling_price, cost_price, barcode, sku, image_url, images, is_active, inventory_mode, tax_rate, tax_included')
-            .eq('is_active', true)
+            // Match Admin Inventory's legacy-status behavior: NULL means the
+            // product predates the status column and is still sellable.
+            .or('is_active.eq.true,is_active.is.null')
             .eq('supermarket_id', supermarketId)),
           new Promise((_, reject) =>
             setTimeout(() => reject(new Error('Timeout')), LOAD_TIMEOUT_MS)

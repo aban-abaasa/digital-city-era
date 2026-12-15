@@ -8,10 +8,10 @@
 export const PORTAL_LOADERS = {
   admin: () => import('@/pages/AdminPortal'),
   manager: () => import('@/pages/ManagerPortal'),
-  // Cashier and employee accounts use one workstation experience. Keep one
-  // loader here so route changes cannot accidentally bring back two different
-  // POS pages.
-  cashier: () => import('@/pages/cashier portal'),
+  // Cashier and employee accounts use one workstation experience. This is the
+  // maintained POS page with both cloud-store and business-local catalog
+  // loading; keep one loader here so every POS route sees the same inventory.
+  cashier: () => import('@/pages/CushierPortal'),
   supplier: () => import('@/pages/SupplierPortal'),
   customer: () => import('@/pages/CustomerDashboard')
 };
