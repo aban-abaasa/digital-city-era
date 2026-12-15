@@ -4123,6 +4123,7 @@ const CashierPortal = () => {
             <TransactionHistory
               cashierId={cashierProfile?.user_id || cashierProfile?.id}
               supermarketId={cashierProfile?.supermarket_id}
+              allowCloseDay
             />
           </div>
         )}

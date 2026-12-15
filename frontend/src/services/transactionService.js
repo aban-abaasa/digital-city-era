@@ -598,10 +598,19 @@ class TransactionService {
   // ===================================================
   async getTodaysTransactions(cashierId = null, supermarketId = null, managerId = null) {
     try {
-      // Load all recent transactions (not just today, to match CashierPortal behavior)
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+      const startOfTomorrow = new Date(startOfDay);
+      startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
+
+      // Keep the default receipt view scoped to the cashier's local calendar day.
       let query = supabase
         .from('transactions')
         .select('*')
+        .gte('created_at', startOfDay.toISOString())
+        .lt('created_at', startOfTomorrow.toISOString())
+        .is('deleted_at', null)
+        .neq('status', 'deleted')
         .order('created_at', { ascending: false });
 
       // Only filter by cashier if specifically provided
@@ -666,7 +675,9 @@ class TransactionService {
         .from('transactions')
         .select('*')
         .gte('created_at', startDate)
-        .lte('created_at', endDate)
+        .lt('created_at', endDate)
+        .is('deleted_at', null)
+        .neq('status', 'deleted')
         .order('created_at', { ascending: false });
 
       if (cashierId) {
@@ -711,6 +722,66 @@ class TransactionService {
   }
 
   // ===================================================
+  // CLOSE A CASHIER DAY
+  // ===================================================
+  async getDayClosure(closureDate) {
+    try {
+      let query = supabase
+        .from('cashier_day_closures')
+        .select('*')
+        .eq('closure_date', closureDate);
+
+      // RLS scopes this date lookup to the signed-in cashier. Do not apply a
+      // client-side cashier_id filter because some deployments store the auth
+      // UUID on transactions while the closure FK stores public.users.id.
+      query = query.maybeSingle();
+
+      const { data, error } = await query;
+      if (error) return { success: false, error: error.message, closure: null };
+      return { success: true, closure: data || null };
+    } catch (error) {
+      return { success: false, error: error.message, closure: null };
+    }
+  }
+
+  async closeDay({ closureDate, countedCash, notes } = {}) {
+    try {
+      const { data, error } = await supabase.rpc('close_cashier_day', {
+        p_closure_date: closureDate,
+        p_counted_cash: countedCash === '' || countedCash === undefined ? null : Number(countedCash),
+        p_notes: notes || null,
+        p_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Kampala'
+      });
+
+      if (error) return { success: false, error: error.message };
+      if (!data?.success) return { success: false, error: data?.error || 'Could not close this day' };
+      return { success: true, closure: data.closure || data };
+    } catch (error) {
+      console.error('Error closing cashier day:', error);
+      return { success: false, error: error.message };
+    }
+  }
+
+  // ===================================================
+  // ADMIN SOFT DELETE
+  // ===================================================
+  async adminDeleteTransaction(transactionId, reason = null) {
+    try {
+      const { data, error } = await supabase.rpc('admin_delete_transaction', {
+        p_transaction_id: transactionId,
+        p_reason: reason || 'Deleted from transaction history'
+      });
+
+      if (error) return { success: false, error: error.message };
+      if (!data?.success) return { success: false, error: data?.error || 'Could not delete transaction' };
+      return { success: true, transaction: data.transaction || null };
+    } catch (error) {
+      console.error('Error deleting transaction as admin:', error);
+      return { success: false, error: error.message };
+    }
+  }
+
+  // ===================================================
   // GET DAILY REPORT
   // ===================================================
   async getDailyReport(date = new Date(), supermarketId = null, managerId = null) {
@@ -744,6 +815,7 @@ class TransactionService {
         .select('*')
         .gte('created_at', startOfDay.toISOString())
         .lte('created_at', endOfDay.toISOString())
+        .is('deleted_at', null)
         .eq('status', 'completed');
 
       // Tenant isolation: never let one supermarket see another's transactions
@@ -812,7 +884,7 @@ class TransactionService {
   // ===================================================
   async logReceiptPrint(transactionId, receiptNumber, printType = 'original', format = 'thermal') {
     try {
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('receipt_print_log')
         .insert({
           transaction_id: transactionId,

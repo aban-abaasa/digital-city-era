@@ -19,7 +19,8 @@ async function deployMigrations() {
     { name: 'CREATE_MISSING_TABLES', file: 'CREATE_MISSING_TABLES.sql' },
     { name: 'ADD_PRODUCTS_COLUMNS', file: 'ADD_PRODUCTS_COLUMNS.sql' },
     { name: 'ADD_SUPPLIERS_COLUMNS', file: 'ADD_SUPPLIERS_COLUMNS.sql' },
-    { name: 'ADD_PURCHASE_ORDERS_COLUMNS', file: 'ADD_PURCHASE_ORDERS_COLUMNS.sql' }
+    { name: 'ADD_PURCHASE_ORDERS_COLUMNS', file: 'ADD_PURCHASE_ORDERS_COLUMNS.sql' },
+    { name: 'ADD_CASHIER_DAY_CLOSE_AND_ADMIN_TRANSACTION_DELETE', file: 'ADD_CASHIER_DAY_CLOSE_AND_ADMIN_TRANSACTION_DELETE.sql' }
   ];
   
   const migrationsDir = path.join(process.cwd(), 'database', 'migrations');

@@ -4,7 +4,7 @@
 // Works for Employee, Manager, and Admin portals
 // ===================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { FiSearch, FiCalendar, FiDownload, FiEye, FiPrinter, FiFilter, FiRefreshCw, FiDollarSign, FiTrendingUp, FiShoppingCart, FiUser, FiLock, FiTrash2 } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import transactionService from '../services/transactionService';
@@ -209,11 +209,20 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
   const loadTransactions = async () => {
     setLoading(true);
     const cacheUserId = viewMode === 'cashier' ? (cashierId || user?.id) : null;
+    const dateCacheKey = [dateFilter, specificDate, specificMonth, specificYear].join(':');
     let hasCachedTransactions = false;
     try {
+      if (!dateRange) {
+        setTransactions([]);
+        setFilteredTransactions([]);
+        setStatsData({ totalTransactions: 0, totalSales: 0, averageBasket: 0, totalItems: 0 });
+        setLoading(false);
+        return;
+      }
+
       // Paint the account's local copy first, then refresh it from the cloud.
       if (cacheUserId && !supabaseConfig.localBusinessServer) {
-        const cached = await loadPortalSnapshot('cashier', cacheUserId, `transactions:${dateFilter}`);
+        const cached = await loadPortalSnapshot('cashier', cacheUserId, `transactions:${dateCacheKey}`);
         const cachedTransactions = cached?.value?.transactions;
         if (Array.isArray(cachedTransactions)) {
           hasCachedTransactions = true;
@@ -230,14 +239,9 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
       }
 
       if (supabaseConfig.localBusinessServer) {
-        const from = dateFilter === 'all' ? null : new Date();
-        if (from && dateFilter === 'today') from.setHours(0, 0, 0, 0);
-        else if (from && dateFilter === 'week') from.setDate(from.getDate() - 7);
-        else if (from && dateFilter === 'month') from.setDate(1);
-        else if (from && dateFilter === 'year') from.setMonth(0, 1);
-        if (from) from.setHours(0, 0, 0, 0);
         const localSales = await getLocalCashSales({
-          from: from?.toISOString(),
+          from: dateRange.start?.toISOString(),
+          to: dateRange.end?.toISOString(),
           cashierId: viewMode === 'cashier' && user?.localRole === 'cashier' ? cashierId : null,
         });
         const rows = localSales.map((sale) => ({
@@ -274,7 +278,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
           averageBasket: rows.length ? totalAmount / rows.length : 0,
           totalItems: rows.reduce((sum, sale) => sum + sale.items_count, 0),
         });
-        if (cacheUserId) savePortalSnapshot('cashier', cacheUserId, `transactions:${dateFilter}`, { transactions: rows });
+        if (cacheUserId) savePortalSnapshot('cashier', cacheUserId, `transactions:${dateCacheKey}`, { transactions: rows });
         setLoading(false);
         return;
       }
@@ -287,46 +291,15 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
       const filterCashierId = viewMode === 'cashier' ? cashierId : null;
       const filterManagerId = viewMode === 'manager' ? managerId : null;
 
-      switch (dateFilter) {
-        case 'today':
-          result = await transactionService.getTodaysTransactions(filterCashierId, supermarketId, filterManagerId);
-          break;
-        case 'week':
-          const weekStart = new Date();
-          weekStart.setDate(weekStart.getDate() - 7);
-          result = await transactionService.getTransactionsByDateRange(
-            weekStart.toISOString(),
-            new Date().toISOString(),
-            filterCashierId,
-            supermarketId,
-            filterManagerId
-          );
-          break;
-        case 'month':
-          const monthStart = new Date();
-          monthStart.setDate(1);
-          result = await transactionService.getTransactionsByDateRange(
-            monthStart.toISOString(),
-            new Date().toISOString(),
-            filterCashierId,
-            supermarketId,
-            filterManagerId
-          );
-          break;
-        case 'year':
-          const yearStart = new Date();
-          yearStart.setMonth(0, 1);
-          result = await transactionService.getTransactionsByDateRange(
-            yearStart.toISOString(),
-            new Date().toISOString(),
-            filterCashierId,
-            supermarketId,
-            filterManagerId
-          );
-          break;
-        default:
-          result = await transactionService.getTodaysTransactions(filterCashierId, supermarketId, filterManagerId);
-      }
+      result = dateRange.start && dateRange.end
+        ? await transactionService.getTransactionsByDateRange(
+          dateRange.start.toISOString(),
+          dateRange.end.toISOString(),
+          filterCashierId,
+          supermarketId,
+          filterManagerId
+        )
+        : await transactionService.getTodaysTransactions(filterCashierId, supermarketId, filterManagerId);
 
       if (result.success) {
         const txns = result.transactions || [];
@@ -343,7 +316,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
           averageBasket: txns.length > 0 ? totalAmount / txns.length : 0,
           totalItems: itemCount
         });
-        if (cacheUserId) savePortalSnapshot('cashier', cacheUserId, `transactions:${dateFilter}`, { transactions: txns });
+        if (cacheUserId) savePortalSnapshot('cashier', cacheUserId, `transactions:${dateCacheKey}`, { transactions: txns });
         
         if (txns.length > 0) {
           toast.success(`✅ Loaded ${txns.length} transaction${txns.length !== 1 ? 's' : ''}`);
@@ -382,14 +355,135 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
 
   const loadDailyReport = async () => {
     try {
+      // The detailed payment breakdown is meaningful for one day only. For a
+      // month/year view the header cards are calculated from the selected
+      // range instead of showing a misleading report for today.
+      if (!dateRange?.isSingleDay || !dateRange.start) {
+        setDailyReport(null);
+        return;
+      }
       const filterManagerId = viewMode === 'manager' ? managerId : null;
-      const result = await transactionService.getDailyReport(new Date(), supermarketId, filterManagerId);
+      const result = await transactionService.getDailyReport(dateRange.start, supermarketId, filterManagerId);
       if (result.success) {
         setDailyReport(result.report);
       }
     } catch (error) {
       console.error('Error loading daily report:', error);
     }
+  };
+
+  const getDaySummary = () => {
+    const totals = transactions.reduce((summary, transaction) => {
+      const amount = Number(transaction.total_amount ?? transaction.total ?? 0) || 0;
+      const method = String(paymentOf(transaction) || transaction.payment_method || '').toLowerCase();
+      summary.total += amount;
+      summary.count += 1;
+      if (method.includes('cash')) summary.cash += amount;
+      else if (method.includes('mtn') || method.includes('momo')) summary.mobileMoney += amount;
+      else if (method.includes('airtel')) summary.airtel += amount;
+      else if (method.includes('card') || method.includes('visa') || method.includes('mastercard')) summary.card += amount;
+      return summary;
+    }, { count: 0, total: 0, cash: 0, mobileMoney: 0, airtel: 0, card: 0 });
+    return totals;
+  };
+
+  const loadDayClosure = useCallback(async () => {
+    if (!allowCloseDay || !closableDate) {
+      setDayClosure(null);
+      return;
+    }
+
+    const closureCashierId = cashierId || user?.id || 'local-cashier';
+    if (supabaseConfig.localBusinessServer) {
+      try {
+        const stored = localStorage.getItem(`cashier-day-closure:${closureCashierId}:${closableDate}`);
+        setDayClosure(stored ? JSON.parse(stored) : null);
+      } catch {
+        setDayClosure(null);
+      }
+      return;
+    }
+
+    const result = await transactionService.getDayClosure(closableDate);
+    setDayClosure(result.success ? result.closure : null);
+  }, [allowCloseDay, closableDate, cashierId, user?.id]);
+
+  useEffect(() => {
+    loadDayClosure();
+  }, [loadDayClosure]);
+
+  const openCloseDayModal = () => {
+    const summary = getDaySummary();
+    setCountedCash(String(Math.round(summary.cash)));
+    setCloseDayNotes('');
+    setShowCloseDayModal(true);
+  };
+
+  const handleCloseDay = async () => {
+    if (!closableDate || dayClosure) return;
+    const summary = getDaySummary();
+    setClosingDay(true);
+    try {
+      const closure = {
+        closure_date: closableDate,
+        transaction_count: summary.count,
+        sales_total: summary.total,
+        cash_total: summary.cash,
+        mobile_money_total: summary.mobileMoney,
+        airtel_total: summary.airtel,
+        card_total: summary.card,
+        counted_cash: countedCash === '' ? null : Number(countedCash),
+        expected_cash: summary.cash,
+        cash_difference: countedCash === '' ? null : Number(countedCash) - summary.cash,
+        notes: closeDayNotes.trim() || null,
+        closed_at: new Date().toISOString()
+      };
+
+      if (supabaseConfig.localBusinessServer) {
+        const closureCashierId = cashierId || user?.id || 'local-cashier';
+        localStorage.setItem(`cashier-day-closure:${closureCashierId}:${closableDate}`, JSON.stringify(closure));
+        setDayClosure(closure);
+      } else {
+        const result = await transactionService.closeDay({
+          closureDate: closableDate,
+          countedCash,
+          notes: closeDayNotes
+        });
+        if (!result.success) {
+          toast.error(result.error || 'Could not close this day');
+          return;
+        }
+        setDayClosure(result.closure || closure);
+      }
+
+      setShowCloseDayModal(false);
+      toast.success(`Day closed for ${closableDate}.`);
+    } catch (error) {
+      toast.error(error.message || 'Could not close this day');
+    } finally {
+      setClosingDay(false);
+    }
+  };
+
+  const handleDeleteTransaction = async (transaction) => {
+    if (viewMode !== 'admin' || !transaction?.id || deletingTransactionId) return;
+    const receipt = transaction.receipt_number || transaction.transaction_id || 'this transaction';
+    if (!window.confirm(`Delete ${receipt}? It will be removed from normal history and retained in the audit trail.`)) return;
+
+    setDeletingTransactionId(transaction.id);
+    const result = await transactionService.adminDeleteTransaction(
+      transaction.id,
+      `Deleted by admin from transaction history (${receipt})`
+    );
+    if (!result.success) {
+      toast.error(result.error || 'Could not delete transaction');
+    } else {
+      toast.success(`${receipt} deleted.`);
+      setTransactions((current) => current.filter((item) => item.id !== transaction.id));
+      setFilteredTransactions((current) => current.filter((item) => item.id !== transaction.id));
+      await loadTransactions();
+    }
+    setDeletingTransactionId(null);
   };
 
   const openCollectPayment = (item) => {
@@ -810,7 +904,7 @@ ${branding?.publicWebsiteUrl || ''}
           </div>
 
           {/* Filters Row */}
-          <div className={`flex items-center ${isMobile ? 'gap-2 w-full' : 'space-x-3'}`}>
+          <div className={`flex flex-wrap items-center ${isMobile ? 'gap-2 w-full' : 'space-x-3'}`}>
             <select
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value)}
@@ -820,8 +914,52 @@ ${branding?.publicWebsiteUrl || ''}
               <option value="week">Week</option>
               <option value="month">Month</option>
               <option value="year">Year</option>
+              <option value="specific-day">Specific day</option>
+              <option value="specific-month">Specific month</option>
+              <option value="specific-year">Specific year</option>
               {supabaseConfig.localBusinessServer && <option value="all">All time</option>}
             </select>
+
+            {dateFilter === 'specific-day' && (
+              <label className="flex items-center gap-1 flex-1 min-w-[8.5rem]">
+                <FiCalendar className="h-4 w-4 text-gray-400 shrink-0" />
+                <input
+                  type="date"
+                  value={specificDate}
+                  onChange={(e) => setSpecificDate(e.target.value)}
+                  className={`w-full px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${isMobile ? 'text-xs' : 'text-sm'}`}
+                  aria-label="Choose a specific day"
+                />
+              </label>
+            )}
+
+            {dateFilter === 'specific-month' && (
+              <label className="flex items-center gap-1 flex-1 min-w-[8.5rem]">
+                <FiCalendar className="h-4 w-4 text-gray-400 shrink-0" />
+                <input
+                  type="month"
+                  value={specificMonth}
+                  onChange={(e) => setSpecificMonth(e.target.value)}
+                  className={`w-full px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${isMobile ? 'text-xs' : 'text-sm'}`}
+                  aria-label="Choose a specific month"
+                />
+              </label>
+            )}
+
+            {dateFilter === 'specific-year' && (
+              <label className="flex items-center gap-1 flex-1 min-w-[7rem]">
+                <FiCalendar className="h-4 w-4 text-gray-400 shrink-0" />
+                <input
+                  type="number"
+                  min="2000"
+                  max="2100"
+                  value={specificYear}
+                  onChange={(e) => setSpecificYear(e.target.value)}
+                  className={`w-full px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 ${isMobile ? 'text-xs' : 'text-sm'}`}
+                  aria-label="Choose a specific year"
+                />
+              </label>
+            )}
 
             <select
               value={paymentFilter}
@@ -878,6 +1016,26 @@ ${branding?.publicWebsiteUrl || ''}
               <span>{isMobile ? 'Print' : 'Print Report'}</span>
             </button>
           </div>
+
+          {allowCloseDay && closableDate && (
+            <div className={`flex items-center gap-2 ${isMobile ? 'w-full' : ''}`}>
+              {dayClosure ? (
+                <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
+                  <FiLock className="h-4 w-4" />
+                  <span>Day closed</span>
+                </div>
+              ) : (
+                <button
+                  onClick={openCloseDayModal}
+                  disabled={loading || closingDay}
+                  className={`flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50 ${isMobile ? 'w-full text-xs' : ''}`}
+                >
+                  <FiLock className="h-4 w-4" />
+                  <span>Close day</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Show Local Receipts Toggle */}
           {savedReceipts && savedReceipts.length > 0 && (
@@ -1057,6 +1215,17 @@ ${branding?.publicWebsiteUrl || ''}
                         <FiPrinter className="h-3 w-3" />
                         <span>Print</span>
                       </button>
+                      {viewMode === 'admin' && !localReceiptsOnly && (
+                        <button
+                          onClick={() => handleDeleteTransaction(item)}
+                          disabled={deletingTransactionId === item.id}
+                          className="flex items-center gap-1 px-2 py-1 text-xs bg-red-100 text-red-700 hover:bg-red-200 rounded font-semibold disabled:opacity-50"
+                          title="Delete transaction"
+                        >
+                          <FiTrash2 className="h-3 w-3" />
+                          <span>{deletingTransactionId === item.id ? 'Deleting...' : 'Delete'}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1228,6 +1397,17 @@ ${branding?.publicWebsiteUrl || ''}
                           <FiEye className="h-4 w-4" />
                           <span>View</span>
                         </button>
+                        {viewMode === 'admin' && !localReceiptsOnly && (
+                          <button
+                            onClick={() => handleDeleteTransaction(item)}
+                            disabled={deletingTransactionId === item.id}
+                            className="text-red-600 hover:text-red-900 flex items-center space-x-1 disabled:opacity-50"
+                            title="Delete transaction"
+                          >
+                            <FiTrash2 className="h-4 w-4" />
+                            <span>{deletingTransactionId === item.id ? 'Deleting...' : 'Delete'}</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1250,6 +1430,91 @@ ${branding?.publicWebsiteUrl || ''}
       )}
 
       {/* Collect Payment Modal — settle an open invoice's balance due */}
+      {showCloseDayModal && closableDate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-lg font-bold text-gray-900">
+                  <FiLock className="h-5 w-5 text-amber-600" />
+                  Close day
+                </h3>
+                <p className="mt-1 text-sm text-gray-500">Reconcile {closableDate} before ending your till day.</p>
+              </div>
+              <button
+                onClick={() => setShowCloseDayModal(false)}
+                disabled={closingDay}
+                className="text-gray-400 hover:text-gray-700"
+                aria-label="Cancel close day"
+              >
+                ×
+              </button>
+            </div>
+
+            {(() => {
+              const summary = getDaySummary();
+              const counted = countedCash === '' ? null : Number(countedCash);
+              const difference = counted === null || !Number.isFinite(counted) ? null : counted - summary.cash;
+              return (
+                <>
+                  <div className="mb-4 grid grid-cols-2 gap-2 rounded-lg bg-gray-50 p-3 text-sm">
+                    <div><span className="block text-gray-500">Transactions</span><strong>{summary.count}</strong></div>
+                    <div><span className="block text-gray-500">Total sales</span><strong>{formatCurrency(summary.total)}</strong></div>
+                    <div><span className="block text-gray-500">Cash sales</span><strong>{formatCurrency(summary.cash)}</strong></div>
+                    <div><span className="block text-gray-500">Other payments</span><strong>{formatCurrency(summary.total - summary.cash)}</strong></div>
+                  </div>
+
+                  <label className="mb-3 block text-sm font-semibold text-gray-700">
+                    Counted cash (UGX)
+                    <input
+                      type="number"
+                      min="0"
+                      value={countedCash}
+                      onChange={(e) => setCountedCash(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
+                      placeholder="Optional"
+                    />
+                    <span className="mt-1 block text-xs font-normal text-gray-500">
+                      Expected cash sales: {formatCurrency(summary.cash)}
+                      {difference !== null && ` · Difference: ${formatCurrency(difference)}`}
+                    </span>
+                  </label>
+
+                  <label className="mb-4 block text-sm font-semibold text-gray-700">
+                    Note (optional)
+                    <textarea
+                      value={closeDayNotes}
+                      onChange={(e) => setCloseDayNotes(e.target.value)}
+                      rows="2"
+                      maxLength="500"
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-normal focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
+                      placeholder="Explain any difference or leave a note"
+                    />
+                  </label>
+                </>
+              );
+            })()}
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => setShowCloseDayModal(false)}
+                disabled={closingDay}
+                className="flex-1 rounded-lg border border-gray-300 px-4 py-2 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleCloseDay}
+                disabled={closingDay}
+                className="flex-1 rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {closingDay ? 'Closing...' : 'Confirm close day'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {collectingFor && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-5">
