@@ -1,4 +1,4 @@
-const CACHE_NAME = 'supermartkera-v11';
+const CACHE_NAME = 'supermartkera-v12';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -80,15 +80,18 @@ self.addEventListener('install', (event) => {
     // batch when one optional image or deployment file is missing, which can
     // otherwise leave an installed phone with no offline document at all.
     await Promise.allSettled(APP_SHELL.map((url) => fetchAndCache(cache, url, { cache: 'reload' })));
-    // Do not activate this worker until every app chunk is on the device.
-    // Otherwise a phone can receive the new shell, lose its connection, and
-    // be left with an empty page when it tries to open a lazy-loaded portal.
-    await precacheApp({ requireComplete: true, pruneStale: false });
+    // Activate after the small shell only. Waiting for every lazy chunk made
+    // first install extremely slow and could leave phones stuck on a blank
+    // page when one optional asset timed out. Opened chunks are cached by the
+    // fetch handler, and the full cache remains available on demand.
     if (!(await cache.match('/index.html')) && !(await cache.match('/'))) {
       throw new Error('Could not save the app shell for offline use.');
     }
   })());
-  self.skipWaiting();
+  // First install activates immediately so a new install can open offline.
+  // On later installs, keep the new worker waiting until the user accepts the
+  // update prompt; this avoids unexpectedly reloading an active till.
+  if (!self.registration.active) self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -151,6 +154,10 @@ async function precacheApp({ requireComplete = false, pruneStale = true } = {}) 
 }
 
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
   if (event.data?.type === 'PRECACHE_APP') {
     event.waitUntil(precacheApp().catch(() => undefined));
   }

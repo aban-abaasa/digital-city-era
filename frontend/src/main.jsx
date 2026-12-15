@@ -1,19 +1,31 @@
-import { StrictMode } from 'react'
+import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import { injectSpeedInsights } from '@vercel/speed-insights'
 import './index.css'
 import 'react-toastify/dist/ReactToastify.css'
 import App from './App.jsx'
-import setupMockAxios from './services/mockApi.jsx'
 import { initClockDiagnostic } from './utils/clockDiagnostic.js'
-import PWAInstallPrompt from './components/PWAInstallPrompt.jsx'
-import PushAlertsPrompt from './components/PushAlertsPrompt.jsx'
-import { startGlobalPosSync } from './services/posOfflineQueue.js'
+const PWAInstallPrompt = lazy(() => import('./components/PWAInstallPrompt.jsx'))
+const PushAlertsPrompt = lazy(() => import('./components/PushAlertsPrompt.jsx'))
+const AppUpdatePrompt = lazy(() => import('./components/AppUpdatePrompt.jsx'))
+
+// Non-critical work should never compete with the first paint, particularly on
+// low-memory phones. It still runs shortly after the browser becomes idle.
+const deferUntilIdle = (callback, timeout = 1800) => {
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(callback, { timeout })
+  } else {
+    window.setTimeout(callback, timeout)
+  }
+}
 
 // Vercel Speed Insights (no-op outside a Vercel deployment). A business LAN server has no Vercel
 // script to load, so don't ask for one.
-if (!window.__APP_RUNTIME_CONFIG__?.localBusinessServer) injectSpeedInsights()
+if (!window.__APP_RUNTIME_CONFIG__?.localBusinessServer) {
+  deferUntilIdle(() => {
+    import('@vercel/speed-insights').then(({ injectSpeedInsights }) => injectSpeedInsights()).catch(() => undefined)
+  }, 2500)
+}
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -21,18 +33,42 @@ if ('serviceWorker' in navigator) {
       .then((registration) => {
         console.log('[SupermartKera PWA] Service worker ready');
 
+        const announceUpdate = () => {
+          window.__SUPERMARTKERA_UPDATE_READY = true;
+          window.dispatchEvent(new Event('app-update-available'));
+        };
+        const announceIfWaiting = () => {
+          if (registration.waiting && navigator.serviceWorker.controller) announceUpdate();
+        };
+        const watchInstall = () => {
+          const worker = registration.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) announceUpdate();
+          });
+        };
+        registration.addEventListener('updatefound', watchInstall);
+        watchInstall();
+        announceIfWaiting();
+
+        let updateAccepted = false;
+        const acceptUpdate = () => {
+          updateAccepted = true;
+          registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+        };
+        window.addEventListener('app-update-accepted', acceptUpdate);
+
         // A tab left open across a deploy keeps running the JS/CSS it
         // already loaded — the server's cache headers only force a fresh
         // fetch on the *next* navigation, they can't reach into an
         // already-rendered page. This till/POS app is typically left open
         // for hours on shop computers, so without this a cashier would
         // keep seeing a stale build until someone manually reloads.
-        // sw.js already calls skipWaiting()+clients.claim() on every
-        // install, so the moment a new deploy's service worker activates,
-        // 'controllerchange' fires here and we reload once to pick it up.
+        // The waiting worker and prompt above let the operator choose when
+        // the till is safe to refresh.
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (refreshing || window.__SUPERMARTKERA_SW_REFRESHING) return;
+          if (!updateAccepted || refreshing || window.__SUPERMARTKERA_SW_REFRESHING) return;
           refreshing = true;
           window.__SUPERMARTKERA_SW_REFRESHING = true;
           window.location.reload();
@@ -106,23 +142,34 @@ if ('serviceWorker' in navigator) {
   console.log('✅ [MAIN] Domain verified:', correctBase);
 })();
 
-// Setup mock API for development
-setupMockAxios();
-
 // Initialize clock diagnostic to detect time sync issues
 initClockDiagnostic();
 
-// Sales rung up while offline live in IndexedDB and outlive the page — send
-// them whenever the app is open and the backend is reachable, whichever
-// screen it happens to be on.
-startGlobalPosSync();
+// Sales rung up while offline live in IndexedDB and outlive the page. Start
+// their sync after the first screen is interactive instead of delaying boot.
+deferUntilIdle(() => {
+  import('./services/posOfflineQueue.js')
+    .then(({ startGlobalPosSync }) => startGlobalPosSync())
+    .catch(() => undefined)
+})
+
+// The legacy mock adapter is only needed by a few development-only screens.
+// Load it after boot so it cannot slow the public/login/cashier first paint.
+deferUntilIdle(() => {
+  import('./services/mockApi.jsx')
+    .then(({ default: setupMockAxios }) => setupMockAxios())
+    .catch(() => undefined)
+})
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <App />
-      <PWAInstallPrompt />
-      <PushAlertsPrompt />
+      <Suspense fallback={null}>
+        <PWAInstallPrompt />
+        <PushAlertsPrompt />
+        <AppUpdatePrompt />
+      </Suspense>
     </BrowserRouter>
   </StrictMode>,
 )

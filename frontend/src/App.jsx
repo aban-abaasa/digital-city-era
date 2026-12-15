@@ -8,7 +8,6 @@ import ErrorBoundary from '@/components/ErrorBoundary';
 import AdminProtectedRoute from '@/components/AdminProtectedRoute';
 import RoleProtectedRoute from '@/components/RoleProtectedRoute';
 import ClockSkewNotification from '@/components/ClockSkewNotification';
-import ChatWidget from '@/components/ChatWidget';
 import CountryGate from '@/components/CountryGate';
 import ScrollToTop from '@/components/ScrollToTop';
 import HiddenDecoyLinks from '@/components/security/HiddenDecoyLinks';
@@ -53,42 +52,44 @@ const EmployeePortal = CashierPortal;
 const SupplierPortal = lazy(PORTAL_LOADERS.supplier);
 const CustomerDashboard = lazy(PORTAL_LOADERS.customer);
 
-// Pages and Components
-import CustomerLogin from '@/pages/CustomerLogin';
-import ForgotPassword from '@/pages/ForgotPassword';
-import ResetPassword from '@/pages/ResetPassword';
-import EmployeeAuth from '@/pages/EmployeeAuth';
-import SupplierAuth from '@/pages/SupplierAuth';
-import SupermartkeraLanding from '@/pages/SupermartkeraLanding';
-import AdminAuth from '@/pages/AdminAuth';
-import Register from '@/pages/Register';
-import ApplyPage from '@/pages/ApplyPage';
-import AuthCallback from '@/pages/AuthCallback';
-import DecoyPortal from '@/pages/DecoyPortal';
-import PaymentDashboard from '@/components/PaymentDashboard';
-import Products from '@/pages/Products';
-import Sales from '@/pages/Sales';
-import Customers from '@/pages/Customers';
-import Employees from '@/pages/Employees';
-import Suppliers from '@/pages/Suppliers';
-import Inventory from '@/pages/Inventory';
-import Reports from '@/pages/Reports';
-import POS from '@/pages/POS';
-import CustomerPayment from '@/pages/CustomerPayment';
-import CustomerDelivery from '@/pages/CustomerDelivery';
-import ICANWalletPage from '@/pages/ICANWalletPage';
-import UnifiedProfilePage from '@/pages/UnifiedProfilePage';
-import DevPanel from '@/pages/DevPanel';
-import InvoicePublicPage from '@/pages/InvoicePublicPage';
-import ReceiptApprovePage from '@/pages/ReceiptApprovePage';
-import PayRequestPublicPage from '@/pages/PayRequestPublicPage';
-import MobileCardPayPage from '@/pages/MobileCardPayPage';
-import BusinessLocalServerSetup from '@/pages/BusinessLocalServerSetup';
-import LocalStaffLogin from '@/pages/LocalStaffLogin';
-import LocalBusinessStaffPage from '@/pages/LocalBusinessStaffPage';
-import LocalHome from '@/pages/LocalHome';
-import LocalInventory from '@/pages/LocalInventory';
-import LocalSupplierInventory from '@/pages/LocalSupplierInventory';
+// Route pages are loaded only when visited. Keeping these large pages out of
+// the entry chunk is especially important on phones and on the LAN edition.
+const ChatWidget = lazy(() => import('@/components/ChatWidget'));
+const CustomerLogin = lazy(() => import('@/pages/CustomerLogin'));
+const ForgotPassword = lazy(() => import('@/pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('@/pages/ResetPassword'));
+const EmployeeAuth = lazy(() => import('@/pages/EmployeeAuth'));
+const SupplierAuth = lazy(() => import('@/pages/SupplierAuth'));
+const SupermartkeraLanding = lazy(() => import('@/pages/SupermartkeraLanding'));
+const AdminAuth = lazy(() => import('@/pages/AdminAuth'));
+const Register = lazy(() => import('@/pages/Register'));
+const ApplyPage = lazy(() => import('@/pages/ApplyPage'));
+const AuthCallback = lazy(() => import('@/pages/AuthCallback'));
+const DecoyPortal = lazy(() => import('@/pages/DecoyPortal'));
+const PaymentDashboard = lazy(() => import('@/components/PaymentDashboard'));
+const Products = lazy(() => import('@/pages/Products'));
+const Sales = lazy(() => import('@/pages/Sales'));
+const Customers = lazy(() => import('@/pages/Customers'));
+const Employees = lazy(() => import('@/pages/Employees'));
+const Suppliers = lazy(() => import('@/pages/Suppliers'));
+const Inventory = lazy(() => import('@/pages/Inventory'));
+const Reports = lazy(() => import('@/pages/Reports'));
+const POS = lazy(() => import('@/pages/POS'));
+const CustomerPayment = lazy(() => import('@/pages/CustomerPayment'));
+const CustomerDelivery = lazy(() => import('@/pages/CustomerDelivery'));
+const ICANWalletPage = lazy(() => import('@/pages/ICANWalletPage'));
+const UnifiedProfilePage = lazy(() => import('@/pages/UnifiedProfilePage'));
+const DevPanel = lazy(() => import('@/pages/DevPanel'));
+const InvoicePublicPage = lazy(() => import('@/pages/InvoicePublicPage'));
+const ReceiptApprovePage = lazy(() => import('@/pages/ReceiptApprovePage'));
+const PayRequestPublicPage = lazy(() => import('@/pages/PayRequestPublicPage'));
+const MobileCardPayPage = lazy(() => import('@/pages/MobileCardPayPage'));
+const BusinessLocalServerSetup = lazy(() => import('@/pages/BusinessLocalServerSetup'));
+const LocalStaffLogin = lazy(() => import('@/pages/LocalStaffLogin'));
+const LocalBusinessStaffPage = lazy(() => import('@/pages/LocalBusinessStaffPage'));
+const LocalHome = lazy(() => import('@/pages/LocalHome'));
+const LocalInventory = lazy(() => import('@/pages/LocalInventory'));
+const LocalSupplierInventory = lazy(() => import('@/pages/LocalSupplierInventory'));
 import { supabaseConfig } from '@/services/supabase';
 import { getLocalStaffSession } from '@/services/localBusinessStaffService';
 
@@ -220,9 +221,6 @@ function App() {
     
     // Check on mount and set interval to monitor
     monitorRedirects();
-    const interval = setInterval(monitorRedirects, 2000);
-    
-    return () => clearInterval(interval);
   }, []);
 
   // Redirect if hash is #admin to proper admin login route
@@ -451,7 +449,11 @@ function App() {
               </Suspense>
               </CountryGate>
 
-              {!(supabaseConfig.localBusinessServer && (supabaseConfig.localServerEdition === 'lite' || supabaseConfig.businessType === 'supplier_company')) && <ChatWidget />}
+              {!(supabaseConfig.localBusinessServer && (supabaseConfig.localServerEdition === 'lite' || supabaseConfig.businessType === 'supplier_company')) && (
+                <Suspense fallback={null}>
+                  <ChatWidget />
+                </Suspense>
+              )}
 
               <ToastContainer
                 position="top-right"

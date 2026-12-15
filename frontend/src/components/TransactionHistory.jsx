@@ -5,7 +5,7 @@
 // ===================================================
 
 import React, { useState, useEffect } from 'react';
-import { FiSearch, FiCalendar, FiDownload, FiEye, FiPrinter, FiFilter, FiRefreshCw, FiDollarSign, FiTrendingUp, FiShoppingCart, FiUser } from 'react-icons/fi';
+import { FiSearch, FiCalendar, FiDownload, FiEye, FiPrinter, FiFilter, FiRefreshCw, FiDollarSign, FiTrendingUp, FiShoppingCart, FiUser, FiLock, FiTrash2 } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import transactionService from '../services/transactionService';
 import receiptGeneratorService from '../services/receiptGeneratorService';
@@ -16,6 +16,7 @@ import { useBackLayer } from '../hooks/useBackLayer';
 import { supabaseConfig } from '../services/supabase';
 import { getLocalCashSales } from '../services/localCashSaleService';
 import { useAuth } from '../contexts/AuthContext';
+import { loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
 
 const PAYMENT_BADGE = {
   cash: 'bg-green-100 text-green-800',
@@ -29,7 +30,23 @@ const localSyncCopy = (status) => status === 'synced'
     ? 'Sync needs attention'
     : 'Waiting to sync';
 
-const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId = null, viewMode = 'cashier', savedReceipts = [], classicLayout = false }) => {
+const localDateInputValue = (date = new Date()) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const localMonthInputValue = (date = new Date()) => localDateInputValue(date).slice(0, 7);
+
+const localDateFromInput = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId = null, viewMode = 'cashier', savedReceipts = [], classicLayout = false, allowCloseDay = viewMode === 'cashier' }) => {
   const { user } = useAuth();
   const branding = useSupermarketBranding();
   const storeName = branding?.name || 'Your Supermarket';
@@ -42,6 +59,9 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
   // complete saved ledger by default so older days are immediately visible;
   // cloud portals keep the familiar daily view.
   const [dateFilter, setDateFilter] = useState(supabaseConfig.localBusinessServer ? 'all' : 'today');
+  const [specificDate, setSpecificDate] = useState(localDateInputValue());
+  const [specificMonth, setSpecificMonth] = useState(localMonthInputValue());
+  const [specificYear, setSpecificYear] = useState(String(new Date().getFullYear()));
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState('all'); // all | unpaid | partial | paid — "customers who owe"
   const [selectedTransaction, setSelectedTransaction] = useState(null);
@@ -62,12 +82,83 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
   useBackLayer(!!collectingFor, () => setCollectingFor(null));
   const [collectAmount, setCollectAmount] = useState('');
   const [collecting, setCollecting] = useState(false);
-  const periodLabel = dateFilter === 'today' ? 'Today' : dateFilter === 'week' ? 'This week' : dateFilter === 'month' ? 'This month' : dateFilter === 'year' ? 'This year' : 'All time';
+  const [dayClosure, setDayClosure] = useState(null);
+  const [showCloseDayModal, setShowCloseDayModal] = useState(false);
+  const [countedCash, setCountedCash] = useState('');
+  const [closeDayNotes, setCloseDayNotes] = useState('');
+  const [closingDay, setClosingDay] = useState(false);
+  const [deletingTransactionId, setDeletingTransactionId] = useState(null);
+
+  const getDateRange = () => {
+    const now = new Date();
+    let start;
+    let end;
+    let label;
+    let isSingleDay = false;
+
+    if (dateFilter === 'specific-day') {
+      start = localDateFromInput(specificDate);
+      if (!start) return null;
+      end = new Date(start);
+      end.setDate(end.getDate() + 1);
+      label = start.toLocaleDateString('en-UG', { year: 'numeric', month: 'short', day: 'numeric' });
+      isSingleDay = true;
+    } else if (dateFilter === 'specific-month') {
+      if (!/^\d{4}-\d{2}$/.test(specificMonth)) return null;
+      const [year, month] = specificMonth.split('-').map(Number);
+      start = new Date(year, month - 1, 1);
+      end = new Date(year, month, 1);
+      label = start.toLocaleDateString('en-UG', { year: 'numeric', month: 'long' });
+    } else if (dateFilter === 'specific-year') {
+      const year = Number(specificYear);
+      if (!Number.isInteger(year) || year < 2000 || year > 2100) return null;
+      start = new Date(year, 0, 1);
+      end = new Date(year + 1, 0, 1);
+      label = String(year);
+    } else if (dateFilter === 'today') {
+      start = new Date(now);
+      start.setHours(0, 0, 0, 0);
+      end = new Date(start);
+      end.setDate(end.getDate() + 1);
+      label = 'Today';
+      isSingleDay = true;
+    } else if (dateFilter === 'week') {
+      start = new Date(now);
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - 6);
+      end = new Date(now);
+      end.setHours(0, 0, 0, 0);
+      end.setDate(end.getDate() + 1);
+      label = 'Last 7 days';
+    } else if (dateFilter === 'month') {
+      start = new Date(now.getFullYear(), now.getMonth(), 1);
+      end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      label = 'This month';
+    } else if (dateFilter === 'year') {
+      start = new Date(now.getFullYear(), 0, 1);
+      end = new Date(now.getFullYear() + 1, 0, 1);
+      label = 'This year';
+    } else {
+      return { start: null, end: null, label: 'All time', isSingleDay: false, dateKey: null };
+    }
+
+    return {
+      start,
+      end,
+      label,
+      isSingleDay,
+      dateKey: isSingleDay ? localDateInputValue(start) : null
+    };
+  };
+
+  const dateRange = getDateRange();
+  const periodLabel = dateRange?.label || 'Choose a valid date';
+  const closableDate = dateRange?.isSingleDay ? dateRange.dateKey : null;
 
   useEffect(() => {
     loadTransactions();
     loadDailyReport();
-  }, [dateFilter, viewMode, supermarketId, managerId]);
+  }, [dateFilter, specificDate, specificMonth, specificYear, viewMode, supermarketId, managerId]);
 
   useEffect(() => {
     filterTransactions();
@@ -117,7 +208,27 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
 
   const loadTransactions = async () => {
     setLoading(true);
+    const cacheUserId = viewMode === 'cashier' ? (cashierId || user?.id) : null;
+    let hasCachedTransactions = false;
     try {
+      // Paint the account's local copy first, then refresh it from the cloud.
+      if (cacheUserId && !supabaseConfig.localBusinessServer) {
+        const cached = await loadPortalSnapshot('cashier', cacheUserId, `transactions:${dateFilter}`);
+        const cachedTransactions = cached?.value?.transactions;
+        if (Array.isArray(cachedTransactions)) {
+          hasCachedTransactions = true;
+          setTransactions(cachedTransactions);
+          setFilteredTransactions(cachedTransactions);
+          const totalAmount = cachedTransactions.reduce((sum, transaction) => sum + (parseFloat(transaction.total_amount) || 0), 0);
+          setStatsData({
+            totalTransactions: cachedTransactions.length,
+            totalSales: totalAmount,
+            averageBasket: cachedTransactions.length ? totalAmount / cachedTransactions.length : 0,
+            totalItems: cachedTransactions.reduce((sum, transaction) => sum + (parseInt(transaction.items_count, 10) || 0), 0)
+          });
+        }
+      }
+
       if (supabaseConfig.localBusinessServer) {
         const from = dateFilter === 'all' ? null : new Date();
         if (from && dateFilter === 'today') from.setHours(0, 0, 0, 0);
@@ -163,6 +274,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
           averageBasket: rows.length ? totalAmount / rows.length : 0,
           totalItems: rows.reduce((sum, sale) => sum + sale.items_count, 0),
         });
+        if (cacheUserId) savePortalSnapshot('cashier', cacheUserId, `transactions:${dateFilter}`, { transactions: rows });
         setLoading(false);
         return;
       }
@@ -231,6 +343,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
           averageBasket: txns.length > 0 ? totalAmount / txns.length : 0,
           totalItems: itemCount
         });
+        if (cacheUserId) savePortalSnapshot('cashier', cacheUserId, `transactions:${dateFilter}`, { transactions: txns });
         
         if (txns.length > 0) {
           toast.success(`✅ Loaded ${txns.length} transaction${txns.length !== 1 ? 's' : ''}`);
@@ -239,6 +352,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
         }
       } else {
         console.error('Failed to load transactions:', result.error);
+        if (hasCachedTransactions) return;
         toast.error('❌ Failed to load transactions');
         setTransactions([]);
         setFilteredTransactions([]);
@@ -251,6 +365,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
       }
     } catch (error) {
       console.error('Error loading transactions:', error);
+      if (hasCachedTransactions) return;
       toast.error('❌ Error loading transactions: ' + error.message);
       setTransactions([]);
       setFilteredTransactions([]);

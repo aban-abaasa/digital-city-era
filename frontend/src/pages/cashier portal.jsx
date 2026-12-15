@@ -35,7 +35,8 @@ import cashierOrdersService from '../services/cashierOrdersService';
 import { queueSale, initPosOfflineSync, onSyncStateChange, getPendingSalesCount, generateTransactionId } from '../services/posOfflineQueue';
 import {
   saveCatalog, loadCatalog, saveCachedProfile, loadCachedProfile,
-  getCachedIdentity, loadPortalSnapshot, saveCachedIdentity, isNetworkFailure, precacheAppForOffline
+  getCachedIdentity, loadPortalSnapshot, saveCachedIdentity, isNetworkFailure,
+  precacheAppForOffline, requestPersistentStorage
 } from '../services/posOfflineCache';
 import { receiptService } from '../services/receiptService';
 import { supabase } from '../services/supabase';
@@ -364,10 +365,6 @@ const CashierPortal = () => {
     };
   }, []);
 
-  // Keep the whole build on the device so an installed till still launches
-  // after the connection is gone.
-  useEffect(() => { precacheAppForOffline(); }, []);
-
   // Cash sales recorded offline sync automatically once back online.
   useEffect(() => {
     getPendingSalesCount().then(setPendingSalesCount).catch(() => {});
@@ -384,6 +381,17 @@ const CashierPortal = () => {
       }
     });
     return () => { stopSync(); unsubscribe(); };
+  }, []);
+
+  // Preserve the installed/offline experience without making the first POS
+  // screen wait for every lazy chunk. The shell and the chunks already opened
+  // are available immediately; the rest is saved during idle time.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      requestPersistentStorage();
+      precacheAppForOffline();
+    }, 8000);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // 🔥 Load products from Supabase on component mount
@@ -425,6 +433,19 @@ const CashierPortal = () => {
       setRefreshingProducts(true);
       
       console.log('📦 Loading products for supermarket:', cashierProfile?.supermarket_id);
+
+      // Paint the last known catalog immediately. The network refresh below
+      // still wins, but a slow online request no longer leaves the phone on a
+      // blank spinner. The cache is namespaced by the verified store ID.
+      const rememberedSupermarketId = cashierProfile?.supermarket_id || getCachedIdentity()?.supermarketId;
+      if (rememberedSupermarketId) {
+        const saved = await loadCatalog(rememberedSupermarketId);
+        if (saved?.products?.length) {
+          setProducts(saved.products);
+          setCatalogSavedAt(saved.savedAt);
+          setProductsLoading(false);
+        }
+      }
       
       // The initial load can happen before the profile request completes.
       // Resolve the signed-in user's supermarket directly so the cashier gets
@@ -1212,7 +1233,7 @@ const CashierPortal = () => {
 
       const { data: transactions, error } = await supabase
         .from('transactions')
-        .select('*')
+        .select('total_amount, items_count, payment_method')
         .gte('created_at', dayStart.toISOString())
         .lt('created_at', dayEnd.toISOString())
         .order('created_at', { ascending: false });
@@ -1274,7 +1295,7 @@ const CashierPortal = () => {
       // Get last 5 transactions
       const { data: transactions, error } = await supabase
         .from('transactions')
-        .select('*')
+        .select('id, transaction_id, customer_name, total_amount, items_count, created_at, payment_method, status')
         .order('created_at', { ascending: false })
         .limit(5);
 
@@ -1313,11 +1334,13 @@ const CashierPortal = () => {
   // Load Top Selling Products from Supabase
   const loadTopProducts = async () => {
     try {
-      // Get all recent transactions (not just today)
+      // Keep the dashboard summary bounded. Loading every historical sale on
+      // each refresh made older stores extremely slow.
       const { data: transactions, error } = await supabase
         .from('transactions')
-        .select('*')
-        .order('created_at', { ascending: false });
+        .select('items')
+        .order('created_at', { ascending: false })
+        .limit(200);
 
       if (error) {
         console.error('Error loading top products:', error);
@@ -1369,48 +1392,37 @@ const CashierPortal = () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      // Get last 7 days of data
-      const weekData = [];
+      // One bounded query is substantially faster than seven sequential
+      // requests on a phone or a higher-latency store connection.
       const today = new Date();
-      
-      for (let i = 6; i >= 0; i--) {
-        const date = new Date(today);
-        date.setDate(date.getDate() - i);
-        date.setHours(0, 0, 0, 0);
+      today.setHours(0, 0, 0, 0);
+      const weekStart = new Date(today);
+      weekStart.setDate(weekStart.getDate() - 6);
+      const { data: recentTransactions, error } = await supabase
+        .from('transactions')
+        .select('created_at, total_amount, payment_method')
+        .gte('created_at', weekStart.toISOString())
+        .lt('created_at', new Date(today.getTime() + 86400000).toISOString());
+      if (error) throw error;
+
+      const weekData = Array.from({ length: 7 }, (_, offset) => {
+        const date = new Date(weekStart);
+        date.setDate(weekStart.getDate() + offset);
         const nextDay = new Date(date);
-        nextDay.setDate(nextDay.getDate() + 1);
+        nextDay.setDate(date.getDate() + 1);
+        const dayTransactions = (recentTransactions || []).filter((transaction) => {
+          const createdAt = new Date(transaction.created_at).getTime();
+          return createdAt >= date.getTime() && createdAt < nextDay.getTime();
+        });
+        return {
+          name: date.toLocaleDateString('en-UG', { weekday: 'short' }),
+          sales: dayTransactions.reduce((sum, transaction) => sum + (Number(transaction.total_amount) || 0), 0),
+          transactions: dayTransactions.length,
+          momo: dayTransactions.filter((transaction) => ['mtn_momo', 'airtel_money'].includes(transaction.payment_method)).length
+        };
+      });
 
-        const { data: dayTransactions, error } = await supabase
-          .from('transactions')
-          .select('*')
-          .gte('created_at', date.toISOString())
-          .lt('created_at', nextDay.toISOString());
-
-        if (!error && dayTransactions) {
-          const sales = dayTransactions.reduce((sum, t) => sum + (t.total_amount || 0), 0);
-          const transactions = dayTransactions.length;
-          const momo = dayTransactions.filter(t => 
-            t.payment_method === 'mtn_momo' || t.payment_method === 'airtel_money'
-          ).length;
-
-          weekData.push({
-            name: date.toLocaleDateString('en-UG', { weekday: 'short' }),
-            sales,
-            transactions,
-            momo
-          });
-        }
-      }
-
-      setWeeklyPerformance(weekData.length > 0 ? weekData : [
-        { name: 'Mon', sales: 0, transactions: 0, momo: 0 },
-        { name: 'Tue', sales: 0, transactions: 0, momo: 0 },
-        { name: 'Wed', sales: 0, transactions: 0, momo: 0 },
-        { name: 'Thu', sales: 0, transactions: 0, momo: 0 },
-        { name: 'Fri', sales: 0, transactions: 0, momo: 0 },
-        { name: 'Sat', sales: 0, transactions: 0, momo: 0 },
-        { name: 'Sun', sales: 0, transactions: 0, momo: 0 }
-      ]);
+      setWeeklyPerformance(weekData);
       
       console.log('✅ Loaded weekly performance:', weekData.length);
     } catch (error) {
@@ -1429,7 +1441,7 @@ const CashierPortal = () => {
       // Get today's transactions with items
       const { data: transactions, error } = await supabase
         .from('transactions')
-        .select('*')
+        .select('items')
         .gte('created_at', today.toISOString())
         .lt('created_at', tomorrow.toISOString());
 
@@ -1535,6 +1547,7 @@ const CashierPortal = () => {
   useEffect(() => {
     const refresh = () => { if (!document.hidden) loadNotifications(); };
     const onWorkerMessage = (event) => { if (event.data?.type === 'PUSH_RECEIVED') loadNotifications(); };
+    refresh();
     navigator.serviceWorker?.addEventListener('message', onWorkerMessage);
     document.addEventListener('visibilitychange', refresh);
     const timer = setInterval(refresh, 60000);
@@ -1575,7 +1588,6 @@ const CashierPortal = () => {
     loadPerformanceMetrics();
     loadRecentTransactions();
     loadTopProducts();
-    loadNotifications();
     loadDailyTasks();
   };
 
@@ -1590,11 +1602,12 @@ const CashierPortal = () => {
   useEffect(() => {
     loadCashierProfile();
     ensureProfileDataInDatabase(); // Ensure profile data exists and is complete
-    loadDashboardData();
-    
-    // Refresh dashboard data every 30 seconds for real-time updates
-    const dashboardInterval = setInterval(loadDashboardData, 30 * 1000);
-    
+  }, []);
+
+  // Keep real-time analytics syncing limited to the dashboard. The POS screen
+  // should spend its connection on the current sale, not background metrics.
+  useEffect(() => {
+    if (activeTab !== 'dashboard') return undefined;
     // Also subscribe to real-time transaction updates
     const subscription = supabase
       .channel('transactions-updates')
@@ -1609,25 +1622,33 @@ const CashierPortal = () => {
       .subscribe();
     
     return () => {
-      clearInterval(dashboardInterval);
       supabase.removeChannel(subscription);
     };
-  }, []);
+  }, [activeTab]);
 
   // Load weekly trends, department sales and achievements on the dashboard.
   useEffect(() => {
     if (activeTab === 'dashboard') {
+      loadDashboardData();
       loadPerformanceData();
     }
   }, [activeTab]);
 
   // 🛒 Load Till Supplies and Order Stats
   useEffect(() => {
-    loadTillSuppliesAndStats();
+    const timer = window.setTimeout(loadTillSuppliesAndStats, 5000);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const loadTillSuppliesAndStats = async () => {
     try {
+      const cachedUserId = getCachedIdentity()?.userId;
+      if (cachedUserId) {
+        const cached = await loadPortalSnapshot('cashier', cachedUserId, 'orders');
+        if (cached?.value?.orderStats) setOrderStats(cached.value.orderStats);
+        if (Array.isArray(cached?.value?.tillSupplies)) setTillSupplies(cached.value.tillSupplies);
+      }
+
       // Load till supplies inventory
       const suppliesResponse = await cashierOrdersService.getTillSupplies();
       setTillSupplies(suppliesResponse.supplies || []);
@@ -1639,10 +1660,21 @@ const CashierPortal = () => {
         const statsResponse = await cashierOrdersService.getCashierOrders(user.id);
         setOrderStats({
           myOrders: statsResponse.orders?.length || 0,
-          approved: statsResponse.approved || 0,
-          totalPaid: statsResponse.totalPaid || 0,
-          pending: statsResponse.pending || 0
+          approved: statsResponse.stats?.approved || 0,
+          totalPaid: statsResponse.stats?.totalPaid || 0,
+          pending: statsResponse.stats?.pending || 0
         });
+        if (cachedUserId) {
+          savePortalSnapshot('cashier', cachedUserId, 'orders', {
+            tillSupplies: suppliesResponse.supplies || [],
+            orderStats: {
+              myOrders: statsResponse.orders?.length || 0,
+              approved: statsResponse.stats?.approved || 0,
+              totalPaid: statsResponse.stats?.totalPaid || 0,
+              pending: statsResponse.stats?.pending || 0
+            }
+          });
+        }
       }
     } catch (error) {
       console.error('❌ Error loading till supplies:', error);

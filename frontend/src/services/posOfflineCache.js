@@ -11,9 +11,9 @@
 //   - "who is signed in and what role" identity   -> localStorage (read
 //     synchronously by RoleProtectedRoute before the app can render)
 //
-// It's only ever a fallback: every live load still goes to Supabase first and
-// overwrites this on success, so a cached copy is never preferred over a
-// reachable backend.
+// It is a local-first display cache: the last good copy paints immediately,
+// then every reachable live load overwrites it. This keeps the till usable
+// while a phone waits for a slow connection without hiding fresh server data.
 
 const DB_NAME = 'CashierPosCacheDB';
 const DB_VERSION = 1;

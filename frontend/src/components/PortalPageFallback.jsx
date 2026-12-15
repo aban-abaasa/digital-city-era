@@ -1,15 +1,10 @@
 import React from 'react';
-import PortalHeader from './PortalHeader';
-
-// Shown while a portal's page is being fetched. The shared header stays put
-// (same as BodaGoEra's unified header staying while a role's dashboard loads),
-// so switching portals feels like changing a page, not reloading the app.
+// Keep the fallback deliberately small. Importing PortalHeader here would pull
+// the whole portal navigation tree into the first JavaScript chunk just to
+// display a short loading state.
 const PortalPageFallback = () => (
-  <div className="min-h-screen">
-    <PortalHeader />
-    <div className="flex items-center justify-center py-24">
-      <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-blue-600" />
-    </div>
+  <div className="flex min-h-[40vh] items-center justify-center" role="status" aria-label="Loading">
+    <div className="h-9 w-9 animate-spin rounded-full border-4 border-slate-200 border-t-indigo-600" />
   </div>
 );
 
