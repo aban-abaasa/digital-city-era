@@ -651,6 +651,7 @@ const CashierPortal = () => {
           id: p.id,
           name: p.name,
           sku: p.sku || `SKU-${p.id.substring(0, 8)}`,
+          cost_price: Number(p.cost_price) || 0,
           selling_price: parseFloat(p.selling_price) || 0,
           price: parseFloat(p.selling_price) || 0,
           tax_rate: Number(p.tax_rate ?? 18),
@@ -2090,6 +2091,15 @@ const CashierPortal = () => {
       }
       
       const saleId = `SALE_${Date.now()}`;
+      // Persist the effective price actually sold. This matters for wholesale
+      // tiers, variants, and batches, and gives day-close profit a reliable
+      // selling-price snapshot alongside the product cost.
+      const saleItems = currentTransaction.items.map((item) => ({
+        ...item,
+        selling_price: Number(item.price ?? item.selling_price ?? 0),
+        product_id: item.id,
+        tax_included: item.tax_included ?? (cashierProfile.tax_included !== false)
+      }));
       
       const result = {
         success: true,
@@ -2101,7 +2111,7 @@ const CashierPortal = () => {
         timestamp: new Date().toISOString(),
         taxIncluded: cashierProfile.tax_included !== false,
         receipt: {
-          items: currentTransaction.items,
+          items: saleItems,
           subtotal: currentTransaction.subtotal,
           tax: currentTransaction.tax,
           taxIncluded: cashierProfile.tax_included !== false,
@@ -2129,7 +2139,7 @@ const CashierPortal = () => {
         }));
 
       const transactionPayload = {
-        items: currentTransaction.items,
+        items: saleItems,
         subtotal: currentTransaction.subtotal,
         tax: currentTransaction.tax,
         taxIncluded: cashierProfile.tax_included !== false,
@@ -2327,6 +2337,12 @@ const CashierPortal = () => {
       ? paymentData.paymentCode || paymentData.transactionId || `ICAN_${Date.now()}`
       : paymentData.transactionId || paymentData.paymentCode || `ICAN_${Date.now()}`;
     const transactionId = paymentData.transactionId || paymentReference;
+    const saleItems = currentTransaction.items.map((item) => ({
+      ...item,
+      selling_price: Number(item.price ?? item.selling_price ?? 0),
+      product_id: item.id,
+      tax_included: item.tax_included ?? (cashierProfile.tax_included !== false)
+    }));
     const result = {
       success: true,
       transactionId,
@@ -2337,7 +2353,7 @@ const CashierPortal = () => {
       timestamp: new Date().toISOString(),
       taxIncluded: cashierProfile.tax_included !== false,
       receipt: {
-        items: currentTransaction.items,
+        items: saleItems,
         subtotal: currentTransaction.subtotal,
         tax: currentTransaction.tax,
         taxIncluded: cashierProfile.tax_included !== false,
@@ -2353,7 +2369,7 @@ const CashierPortal = () => {
 
     try {
       const saveResult = await transactionService.saveTransaction({
-        items: currentTransaction.items,
+        items: saleItems,
         subtotal: currentTransaction.subtotal,
         tax: currentTransaction.tax,
         total: currentTransaction.total,

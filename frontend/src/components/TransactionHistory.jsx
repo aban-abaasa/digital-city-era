@@ -46,6 +46,35 @@ const localDateFromInput = (value) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+const firstPositiveNumber = (...values) => {
+  for (const value of values) {
+    const number = Number(value);
+    if (Number.isFinite(number) && number > 0) return number;
+  }
+  return null;
+};
+
+// Profit is calculated from the price/cost snapshot saved on each receipt
+// line. A missing cost is deliberately not treated as zero: that would make
+// the close-day profit look better than it really is.
+const getTransactionProfit = (transaction) => {
+  const items = Array.isArray(transaction?.items) ? transaction.items : [];
+  return items.reduce((summary, item = {}) => {
+    const quantity = Number(item.quantity ?? item.qty ?? 1);
+    const units = Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
+    const sellingPrice = firstPositiveNumber(item.selling_price, item.unit_price, item.price, item.unitPrice);
+    const costPrice = firstPositiveNumber(item.cost_price, item.unit_cost, item.purchase_price, item.buying_price, item.cost);
+
+    summary.totalUnits += units;
+    if (sellingPrice === null || costPrice === null || units <= 0) return summary;
+
+    summary.costedUnits += units;
+    summary.costedRevenue += sellingPrice * units;
+    summary.grossProfit += (sellingPrice - costPrice) * units;
+    return summary;
+  }, { grossProfit: 0, costedRevenue: 0, costedUnits: 0, totalUnits: 0 });
+};
+
 const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId = null, viewMode = 'cashier', savedReceipts = [], classicLayout = false, allowCloseDay = viewMode === 'cashier' }) => {
   const { user } = useAuth();
   const branding = useSupermarketBranding();
@@ -382,8 +411,27 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
       else if (method.includes('mtn') || method.includes('momo')) summary.mobileMoney += amount;
       else if (method.includes('airtel')) summary.airtel += amount;
       else if (method.includes('card') || method.includes('visa') || method.includes('mastercard')) summary.card += amount;
+
+      const profit = getTransactionProfit(transaction);
+      summary.grossProfit += profit.grossProfit;
+      summary.costedRevenue += profit.costedRevenue;
+      summary.costedUnits += profit.costedUnits;
+      summary.totalUnits += profit.totalUnits;
       return summary;
-    }, { count: 0, total: 0, cash: 0, mobileMoney: 0, airtel: 0, card: 0 });
+    }, {
+      count: 0,
+      total: 0,
+      cash: 0,
+      mobileMoney: 0,
+      airtel: 0,
+      card: 0,
+      grossProfit: 0,
+      costedRevenue: 0,
+      costedUnits: 0,
+      totalUnits: 0
+    });
+    totals.profitMargin = totals.costedRevenue > 0 ? (totals.grossProfit / totals.costedRevenue) * 100 : null;
+    totals.profitCoverage = totals.totalUnits > 0 ? (totals.costedUnits / totals.totalUnits) * 100 : 0;
     return totals;
   };
 
@@ -432,6 +480,10 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
         mobile_money_total: summary.mobileMoney,
         airtel_total: summary.airtel,
         card_total: summary.card,
+        gross_profit: summary.costedUnits > 0 ? summary.grossProfit : null,
+        gross_margin_pct: summary.profitMargin,
+        costed_item_units: summary.costedUnits,
+        total_item_units: summary.totalUnits,
         counted_cash: countedCash === '' ? null : Number(countedCash),
         expected_cash: summary.cash,
         cash_difference: countedCash === '' ? null : Number(countedCash) - summary.cash,
@@ -453,7 +505,16 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
           toast.error(result.error || 'Could not close this day');
           return;
         }
-        setDayClosure(result.closure || closure);
+        setDayClosure({
+          ...closure,
+          ...(result.closure || {}),
+          // Older deployments return a closure without profit columns. Keep
+          // the visible close result useful while the new migration rolls out.
+          gross_profit: result.closure?.gross_profit ?? closure.gross_profit,
+          gross_margin_pct: result.closure?.gross_margin_pct ?? closure.gross_margin_pct,
+          costed_item_units: result.closure?.costed_item_units ?? closure.costed_item_units,
+          total_item_units: result.closure?.total_item_units ?? closure.total_item_units
+        });
       }
 
       setShowCloseDayModal(false);
@@ -1021,8 +1082,13 @@ ${branding?.publicWebsiteUrl || ''}
             <div className={`flex items-center gap-2 ${isMobile ? 'w-full' : ''}`}>
               {dayClosure ? (
                 <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
-                  <FiLock className="h-4 w-4" />
-                  <span>Day closed</span>
+                  <FiLock className="h-4 w-4 shrink-0" />
+                  <span>
+                    Day closed
+                    {dayClosure.gross_profit !== null && dayClosure.gross_profit !== undefined && (
+                      <small className="ml-1 font-normal">· Profit {formatCurrency(dayClosure.gross_profit)}</small>
+                    )}
+                  </span>
                 </div>
               ) : (
                 <button
@@ -1462,6 +1528,28 @@ ${branding?.publicWebsiteUrl || ''}
                     <div><span className="block text-gray-500">Total sales</span><strong>{formatCurrency(summary.total)}</strong></div>
                     <div><span className="block text-gray-500">Cash sales</span><strong>{formatCurrency(summary.cash)}</strong></div>
                     <div><span className="block text-gray-500">Other payments</span><strong>{formatCurrency(summary.total - summary.cash)}</strong></div>
+                    <div className={`col-span-2 rounded-lg border p-2.5 ${summary.costedUnits > 0 ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <span className="block font-semibold text-gray-700">
+                            {summary.profitCoverage >= 100 ? 'Gross profit' : 'Estimated gross profit'}
+                          </span>
+                          <span className="block text-xs font-normal text-gray-500">
+                            {summary.costedUnits > 0
+                              ? `${summary.costedUnits}/${summary.totalUnits} item units have a cost price${summary.profitMargin === null ? '' : ` · ${summary.profitMargin.toFixed(1)}% margin`}`
+                              : 'Add cost prices to products to calculate profit'}
+                          </span>
+                        </div>
+                        <strong className={`whitespace-nowrap ${summary.costedUnits > 0 ? 'text-emerald-800' : 'text-amber-800'}`}>
+                          {summary.costedUnits > 0 ? formatCurrency(summary.grossProfit) : '—'}
+                        </strong>
+                      </div>
+                      {summary.costedUnits > 0 && summary.profitCoverage < 100 && (
+                        <span className="mt-1 block text-[11px] font-normal text-amber-800">
+                          Partial result — complete the missing cost prices for an exact close.
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <label className="mb-3 block text-sm font-semibold text-gray-700">

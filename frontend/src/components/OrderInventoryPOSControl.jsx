@@ -11,7 +11,7 @@ import BookingTypePicker from './booking/BookingTypePicker';
 import {
   FiSearch, FiEdit, FiEdit2, FiSave, FiX, FiTrendingUp, FiTrendingDown,
   FiBox, FiAlertTriangle, FiCheckCircle, FiDownload, FiRefreshCw,
-  FiPlus, FiTrash2, FiDollarSign, FiBarChart2, FiLock, FiAlertCircle, FiCamera, FiHash, FiUpload, FiImage, FiZap
+  FiPlus, FiTrash2, FiDollarSign, FiBarChart2, FiLock, FiAlertCircle, FiCamera, FiHash, FiUpload, FiImage, FiZap, FiChevronDown
 } from 'react-icons/fi';
 
 // Same bucket the MyBodaGuy app uploads product photos to — one shared
@@ -123,10 +123,20 @@ const OI_STYLES = `
 /* Figures strip */
 .oi-figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; font-size: 12px; color: #6b7280; }
 .oi-figs .oi-fig-wide { grid-column: 1 / -1; }
+.oi-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
+.oi-summary-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--oi-ink); font-size: 11px; font-weight: 700; border: 1px solid var(--oi-line); border-radius: 999px; padding: 5px 8px; background: #fff; }
+.oi-summary-toggle:hover { background: var(--oi-gold-soft); border-color: var(--oi-gold); }
+.oi-summary-toggle svg { transition: transform .2s ease; }
+.oi-summary-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.oi-summary-title { color: var(--oi-ink); font-size: 12px; font-weight: 800; letter-spacing: .02em; }
+.oi-summary-subtitle { color: #6b7280; font-size: 11px; }
 .oi-figs .oi-fig { flex-wrap: wrap; row-gap: 0; padding: 8px 10px; border: 1px solid var(--oi-line); border-radius: 6px; background: rgba(184, 145, 47, .06); }
 @media (min-width: 640px) {
   .oi-figs { display: flex; flex-wrap: wrap; gap: 6px 22px; }
   .oi-figs .oi-fig { padding: 0; border: 0; background: none; }
+  .oi-summary-head { min-height: 24px; }
+  .oi-summary-title, .oi-summary-subtitle { display: none; }
+  .oi-summary-toggle { border: 0; padding: 2px 0; background: transparent; }
 }
 .oi-fig { display: inline-flex; align-items: baseline; gap: 6px; animation: oi-pop .5s both; }
 .oi-fig:nth-child(2) { animation-delay: .06s; } .oi-fig:nth-child(3) { animation-delay: .12s; }
@@ -183,6 +193,8 @@ const OI_STYLES = `
 [data-theme='dark'] .oi-list { background: #0c231b; border-color: var(--oi-line); box-shadow: 0 10px 24px -16px rgba(0, 0, 0, .7); }
 [data-theme='dark'] .oi-thead { background: linear-gradient(90deg, #0a1f18, #123024); color: #f1e6c4; }
 [data-theme='dark'] .oi-figs { color: rgba(209, 250, 229, .65); }
+[data-theme='dark'] .oi-summary-toggle { color: #f5ecd0; background: rgba(255, 255, 255, .05); border-color: var(--oi-line); }
+[data-theme='dark'] .oi-summary-title { color: #f5ecd0; }
 [data-theme='dark'] .oi-fig b, [data-theme='dark'] .oi-name { color: #f5ecd0; }
 [data-theme='dark'] .oi-btn-primary { background: var(--oi-gold); color: #14213d; border-color: var(--oi-gold-2); }
 [data-theme='dark'] .oi-btn-primary:not(:disabled):hover { background: var(--oi-gold-2); border-color: #f1d98a; }
@@ -273,11 +285,24 @@ const EMPTY_NEW_PRODUCT = {
   expiry_date: ''
 };
 
+const isActiveInventoryProduct = (product) => (
+  product?.is_active !== false && product?.is_active !== 'false' && product?.is_active !== 0
+);
+
+// Inventory pricing uses the store's established convention: profit as a
+// percentage of cost (markup). Missing prices are not counted as 0%.
+const marginPercent = (costPrice, sellingPrice) => {
+  const cost = Number(costPrice);
+  const selling = Number(sellingPrice);
+  if (!Number.isFinite(cost) || !Number.isFinite(selling) || cost <= 0 || selling <= 0) return null;
+  return ((selling - cost) / cost) * 100;
+};
+
 // openAddSignal: a number that goes up each time something outside (the dashboard's Add button, the phone
 // bottom bar) asks for the full-page Add Products form; it opens once the admin check has finished.
 const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, storeId: initialStoreId = null, adminProfile = null } = {}) => {
   // Admin Authorization Check
-  const [userRole, setUserRole] = useState(adminAuthorized ? 'admin' : null);
+  const [, setUserRole] = useState(adminAuthorized ? 'admin' : null);
   const [isAdmin, setIsAdmin] = useState(adminAuthorized);
   const [authLoading, setAuthLoading] = useState(!adminAuthorized);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
@@ -322,6 +347,15 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
   const [businessType, setBusinessType] = useState('supermarket');
   const offersWholesale = ['wholesale', 'factory', 'hardware'].includes(businessType);
   const [stats, setStats] = useState({});
+  const [statsCollapsed, setStatsCollapsed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const saved = window.localStorage.getItem('admin-inventory-summary-collapsed');
+      return saved === null ? window.innerWidth < 640 : saved === 'true';
+    } catch {
+      return window.innerWidth < 640;
+    }
+  });
   const [showBulkPricing, setShowBulkPricing] = useState(false);
   const [bulkPriceMultiplier, setBulkPriceMultiplier] = useState(1.1);
   // Stable-coin (ICEC-S) pricing: the "Stable price" tab, how many shilling-price changes the admin
@@ -1012,7 +1046,6 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
           const { data, error } = await supabase
             .from('products')
             .select(columns)
-            .eq('is_active', true)
             .eq('supermarket_id', supermarketId)
             .order('id')
             .range(from, from + pageSize - 1);
@@ -1043,19 +1076,30 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
       const inventoryPageSize = 200;
       let inventoryFrom = 0;
       while (true) {
-        const { data, error } = await supabase
+        let inventoryResponse = await supabase
           .from('inventory')
-          .select('product_id, current_stock')
+          .select('product_id, current_stock, minimum_stock, reorder_point, reserved_stock')
           .eq('supermarket_id', supermarketId)
           .order('product_id')
           .range(inventoryFrom, inventoryFrom + inventoryPageSize - 1);
-        if (error) {
-          inventoryError = error;
+        if (inventoryResponse.error) {
+          // Older stores may not have all inventory control columns. Keep the
+          // stock list usable, but do not silently lose the whole inventory.
+          console.warn('⚠️ Inventory control columns unavailable; using stock-only data:', inventoryResponse.error);
+          inventoryResponse = await supabase
+            .from('inventory')
+            .select('product_id, current_stock')
+            .eq('supermarket_id', supermarketId)
+            .order('product_id')
+            .range(inventoryFrom, inventoryFrom + inventoryPageSize - 1);
+        }
+        if (inventoryResponse.error) {
+          inventoryError = inventoryResponse.error;
           break;
         }
-        if (!data?.length) break;
-        inventoryData.push(...data);
-        inventoryFrom += data.length;
+        if (!inventoryResponse.data?.length) break;
+        inventoryData.push(...inventoryResponse.data);
+        inventoryFrom += inventoryResponse.data.length;
       }
 
       if (inventoryError) {
@@ -1065,10 +1109,18 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
       // Create inventory map
       const invMap = {};
       (inventoryData || []).forEach(inv => {
+        const currentStock = Number(inv.current_stock);
+        const minimumStock = Number(inv.minimum_stock);
+        const reorderPoint = Number(inv.reorder_point);
+        const reservedStock = Number(inv.reserved_stock);
+        const previous = invMap[inv.product_id];
         invMap[inv.product_id] = {
           product_id: inv.product_id,
-          quantity: inv.current_stock,
-          current_stock: inv.current_stock
+          quantity: (previous?.quantity || 0) + (Number.isFinite(currentStock) ? currentStock : 0),
+          current_stock: (previous?.current_stock || 0) + (Number.isFinite(currentStock) ? currentStock : 0),
+          minimum_stock: Number.isFinite(minimumStock) ? Math.max(previous?.minimum_stock || 0, minimumStock) : (previous?.minimum_stock ?? 10),
+          reorder_point: Number.isFinite(reorderPoint) ? Math.max(previous?.reorder_point || 0, reorderPoint) : (previous?.reorder_point ?? 20),
+          reserved_stock: (previous?.reserved_stock || 0) + (Number.isFinite(reservedStock) ? reservedStock : 0)
         };
       });
 
@@ -1119,7 +1171,7 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
           images: Array.isArray(p.images) ? p.images : [],
           expiry_date: p.expiry_date || null,
           clearance_original_price: p.clearance_original_price ?? null,
-          current_stock: invMap[p.id]?.current_stock || 0
+          current_stock: invMap[p.id]?.current_stock ?? 0
         }));
 
       await loadBatches(supermarketId);
@@ -1169,36 +1221,46 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
   const calculateStats = (productList, inventory = {}) => {
     let totalValue = 0;
     let lowStock = 0;
-    
-    productList.forEach(product => {
+
+    // A product can appear more than once in legacy/imported catalogs. The
+    // overview is a catalog summary, so count each product id once.
+    const uniqueProducts = Array.from(new Map(
+      (productList || []).map((product, index) => [product?.id ?? `row-${index}`, product])
+    ).values());
+    let marginTotal = 0;
+    let pricedProducts = 0;
+
+    uniqueProducts.forEach(product => {
       const invData = inventory[product.id];
-      const quantity = invData?.quantity || 0;
-      const costPrice = product.cost_price || 0;
-      
+      const quantity = Number(invData?.quantity ?? product.current_stock) || 0;
+      const costPrice = Number(product.cost_price) || 0;
+
       // Calculate total inventory value
       totalValue += quantity * costPrice;
-      
+
       // Count low stock items
       if (invData) {
-        const minimumStock = invData.minimum_stock || 10;
-        if (quantity < minimumStock && quantity > 0) {
+        const minimumStock = Number.isFinite(Number(invData.minimum_stock)) ? Number(invData.minimum_stock) : 10;
+        if (isActiveInventoryProduct(product) && quantity > 0 && quantity <= minimumStock) {
           lowStock++;
         }
+      }
+
+      const margin = marginPercent(product.cost_price, product.selling_price);
+      if (margin !== null) {
+        marginTotal += margin;
+        pricedProducts++;
       }
     });
 
     const stats = {
-      total: productList.length,
-      active: productList.filter(p => p.is_active).length,
-      inactive: productList.filter(p => !p.is_active).length,
+      total: uniqueProducts.length,
+      active: uniqueProducts.filter(isActiveInventoryProduct).length,
+      inactive: uniqueProducts.filter(p => !isActiveInventoryProduct(p)).length,
       lowStock: lowStock,
       totalValue: totalValue,
-      avgMargin: productList.length > 0 
-        ? (productList.reduce((sum, p) => {
-            const margin = p.selling_price && p.cost_price ? ((p.selling_price - p.cost_price) / p.cost_price) * 100 : 0;
-            return sum + margin;
-          }, 0) / productList.length).toFixed(1)
-        : 0
+      avgMargin: pricedProducts > 0 ? marginTotal / pricedProducts : null,
+      pricedProducts
     };
     setStats(stats);
   };
@@ -1362,14 +1424,16 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
         }
         case 'name':
           return a.name.localeCompare(b.name);
-        case 'margin':
-          const marginA = a.selling_price && a.cost_price ? ((a.selling_price - a.cost_price) / a.cost_price) * 100 : 0;
-          const marginB = b.selling_price && b.cost_price ? ((b.selling_price - b.cost_price) / b.cost_price) * 100 : 0;
+        case 'margin': {
+          const marginA = marginPercent(a.cost_price, a.selling_price) ?? -Infinity;
+          const marginB = marginPercent(b.cost_price, b.selling_price) ?? -Infinity;
           return marginB - marginA;
-        case 'stock':
+        }
+        case 'stock': {
           const qtyA = inventoryMap[a.id]?.quantity || 0;
           const qtyB = inventoryMap[b.id]?.quantity || 0;
           return qtyB - qtyA;
+        }
         case 'price':
           return (b.selling_price || 0) - (a.selling_price || 0);
         default:
@@ -2303,14 +2367,14 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
     }
 
     const rows = filteredProducts.map(p => {
-      const margin = p.selling_price && p.cost_price ? ((p.selling_price - p.cost_price) / p.cost_price * 100).toFixed(1) : 0;
+      const margin = marginPercent(p.cost_price, p.selling_price);
       return {
         name: p.name,
         sku: p.sku,
         category: categories.find(c => c.id === p.category_id)?.name || 'N/A',
         cost_price: p.cost_price || 0,
         selling_price: p.selling_price || 0,
-        margin_percent: margin,
+        margin_percent: margin === null ? '' : margin.toFixed(1),
         current_stock: p.current_stock || 0,
         status: p.is_active ? 'Active' : 'Inactive'
       };
@@ -2329,8 +2393,8 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
   };
 
   const calculateMargin = (costPrice, sellingPrice) => {
-    if (!costPrice || costPrice === 0) return 0;
-    return ((sellingPrice - costPrice) / costPrice * 100).toFixed(1);
+    const margin = marginPercent(costPrice, sellingPrice);
+    return margin === null ? '—' : margin.toFixed(1);
   };
 
   if (authLoading) {
@@ -2351,12 +2415,24 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
   const toolBtnOff = 'bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed';
 
   const expiryFigures = products.reduce((tally, p) => {
-    if (!p.expiry_date || !((p.current_stock || 0) > 0 || isOnClearance(p))) return tally;
+    if (isOnClearance(p)) tally.offers += 1;
+    if (!isActiveInventoryProduct(p) || !p.expiry_date || !(Number(p.current_stock) > 0)) return tally;
     const { key } = getExpiryStatus(p.expiry_date);
     if (key === 'expired' || key === 'critical' || key === 'soon') tally.expiring += 1;
-    if (isOnClearance(p)) tally.offers += 1;
     return tally;
   }, { expiring: 0, offers: 0 });
+
+  const toggleStatsCollapsed = () => {
+    setStatsCollapsed((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem('admin-inventory-summary-collapsed', String(next));
+      } catch {
+        // Local storage is optional; the control still works for this visit.
+      }
+      return next;
+    });
+  };
 
   // Add Products is a tab in the strip but not a screen of its own: it opens the full-page form over
   // the dashboard, and closing that lands back on whichever tab was showing.
@@ -2431,19 +2507,40 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
       <>
       {/* One flat toolbar: figures, actions, then search — instead of three separate boxes */}
       <div className="oi-panel p-2.5 sm:p-3 space-y-2.5">
-        <div className="oi-figs">
-          <span className="oi-fig" style={{ '--dot': '#1f3260' }}>Products <b><CountUp value={stats.total} /></b> <span className="text-gray-400">(<CountUp value={stats.active} /> active)</span></span>
-          <span className="oi-fig oi-fig-wide" style={{ '--dot': '#1f6f4a' }}>Stock value <b><CountUp value={stats.totalValue} format={(n) => formatCurrency(Math.round(n))} /></b></span>
-          <span className="oi-fig" style={{ '--dot': '#b8912f' }}>Avg margin <b><CountUp value={stats.avgMargin} decimals={1} />%</b></span>
-          <span className="oi-fig" style={{ '--dot': stats.lowStock > 0 ? '#b45f06' : '#9ca3af' }}>Low stock <b style={stats.lowStock > 0 ? { color: '#b45f06' } : undefined}><CountUp value={stats.lowStock} /></b></span>
-          <span className="oi-fig" style={{ '--dot': stats.inactive > 0 ? '#7a1f2b' : '#9ca3af' }}>Inactive <b style={stats.inactive > 0 ? { color: '#7a1f2b' } : undefined}><CountUp value={stats.inactive} /></b></span>
-          {expiryReady && (
-            <>
-              <span className="oi-fig" style={{ '--dot': expiryFigures.expiring > 0 ? '#9a3412' : '#9ca3af' }}>Expiring ≤30d <b style={expiryFigures.expiring > 0 ? { color: '#9a3412' } : undefined}><CountUp value={expiryFigures.expiring} /></b></span>
-              <span className="oi-fig" style={{ '--dot': expiryFigures.offers > 0 ? '#b8912f' : '#9ca3af' }}>On offer <b><CountUp value={expiryFigures.offers} /></b></span>
-            </>
-          )}
+        <div className="oi-summary-head">
+          <div className="min-w-0">
+            <span className="oi-summary-title">Inventory overview</span>
+            <span className="oi-summary-subtitle ml-2 truncate">
+              {stats.total ?? 0} products · {formatCurrency(Math.round(stats.totalValue || 0))} at cost
+            </span>
+          </div>
+          <button
+            type="button"
+            className="oi-summary-toggle"
+            onClick={toggleStatsCollapsed}
+            aria-expanded={!statsCollapsed}
+            aria-controls="admin-inventory-figures"
+          >
+            <span>{statsCollapsed ? 'Show overview' : 'Hide overview'}</span>
+            <FiChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
+
+        {!statsCollapsed && (
+          <div id="admin-inventory-figures" className="oi-figs" aria-label="Inventory overview">
+            <span className="oi-fig" style={{ '--dot': '#1f3260' }}>Products <b><CountUp value={stats.total} /></b> <span className="text-gray-400">(<CountUp value={stats.active} /> active)</span></span>
+            <span className="oi-fig oi-fig-wide" style={{ '--dot': '#1f6f4a' }}>Stock value <b><CountUp value={stats.totalValue} format={(n) => formatCurrency(Math.round(n))} /></b> <span className="text-gray-400">at cost</span></span>
+            <span className="oi-fig" style={{ '--dot': '#b8912f' }} title="Average profit as a percentage of cost">Avg margin <b>{stats.avgMargin === null || stats.avgMargin === undefined ? '—' : <><CountUp value={stats.avgMargin} decimals={1} />%</>}</b></span>
+            <span className="oi-fig" style={{ '--dot': stats.lowStock > 0 ? '#b45f06' : '#9ca3af' }}>Low stock <b style={stats.lowStock > 0 ? { color: '#b45f06' } : undefined}><CountUp value={stats.lowStock} /></b></span>
+            <span className="oi-fig" style={{ '--dot': stats.inactive > 0 ? '#7a1f2b' : '#9ca3af' }}>Inactive <b style={stats.inactive > 0 ? { color: '#7a1f2b' } : undefined}><CountUp value={stats.inactive} /></b></span>
+            {expiryReady && (
+              <>
+                <span className="oi-fig" style={{ '--dot': expiryFigures.expiring > 0 ? '#9a3412' : '#9ca3af' }}>Expiring ≤30d <b style={expiryFigures.expiring > 0 ? { color: '#9a3412' } : undefined}><CountUp value={expiryFigures.expiring} /></b></span>
+                <span className="oi-fig" style={{ '--dot': expiryFigures.offers > 0 ? '#b8912f' : '#9ca3af' }}>On offer <b><CountUp value={expiryFigures.offers} /></b></span>
+              </>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
