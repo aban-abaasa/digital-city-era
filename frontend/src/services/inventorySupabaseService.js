@@ -758,15 +758,20 @@ class InventorySupabaseService {
         const quantity = Number(item.quantity);
         if (!product_id || !(quantity > 0)) throw new Error('Invalid product or quantity in sale');
 
-        // Get current inventory
-        const { data: inventory, error: fetchError } = await supabase
+        // Get current inventory. Rows created before inventory isolation may
+        // have a NULL supermarket_id; use one only when this product belongs
+        // to the cashier's store, and prefer the exact store row if both exist.
+        const { data: inventoryRowsForProduct, error: fetchError } = await supabase
           .from('inventory')
-          .select('current_stock')
+          .select('id, current_stock, supermarket_id')
           .eq('product_id', product_id)
-          .eq('supermarket_id', exactSupermarketId)
-          .single();
+          .or(`supermarket_id.eq.${exactSupermarketId},supermarket_id.is.null`);
 
         if (fetchError) throw fetchError;
+
+        const inventory = (inventoryRowsForProduct || []).find(row => row.supermarket_id === exactSupermarketId)
+          || (inventoryRowsForProduct || []).find(row => !row.supermarket_id);
+        if (!inventory) throw new Error(`Inventory record not found for product ${product_id}`);
 
         const newStock = inventory.current_stock - quantity;
 
@@ -781,12 +786,12 @@ class InventorySupabaseService {
       // Only mutate stock after every line has passed validation. This is
       // important when stock is deducted before an IcanEra PIN is accepted.
       for (const { product_id, quantity, inventory, newStock } of inventoryRows) {
-        // Update only the exact cashier store's inventory row.
+        // Update the row used during validation. This is the exact store row
+        // for current data, or the legacy NULL-scoped row for old data.
         const scopedUpdate = supabase
           .from('inventory')
           .update({ current_stock: newStock })
-          .eq('product_id', product_id)
-          .eq('supermarket_id', exactSupermarketId);
+          .eq('id', inventory.id);
         const { error: scopedUpdateError } = await scopedUpdate;
 
         if (scopedUpdateError) throw scopedUpdateError;

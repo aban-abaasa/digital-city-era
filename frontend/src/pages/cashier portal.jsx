@@ -485,16 +485,27 @@ const CashierPortal = () => {
         return;
       }
 
-      // Build query for products
-      let productsQuery = supabase
+      // Supabase applies a server-side row cap when a query has no range. A
+      // busy store can therefore lose products from the POS without receiving
+      // an error. Read both catalog tables in pages instead.
+      const fetchAllRows = async (buildQuery, pageSize = 200) => {
+        const rows = [];
+        for (let from = 0; ; from += pageSize) {
+          const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+          if (error) return { data: null, error };
+          rows.push(...(data || []));
+          if (!data || data.length < pageSize) return { data: rows, error: null };
+        }
+      };
+
+      const productColumns = 'id, name, price, selling_price, cost_price, category, barcode, sku, image_url, images, is_active, supermarket_id, inventory_mode, tax_rate, tax_included';
+      const { data: productsData, error: productsError } = await fetchAllRows(() => supabase
         .from('products')
-        .select('id, name, price, selling_price, cost_price, category, barcode, sku, image_url, images, is_active, supermarket_id, inventory_mode, tax_rate, tax_included')
-        .eq('is_active', true);
-      
-      // Strict tenant isolation: only this exact supermarket's products.
-      productsQuery = productsQuery.eq('supermarket_id', supermarketId);
-      
-      const { data: productsData, error: productsError } = await productsQuery;
+        .select(productColumns)
+        .eq('is_active', true)
+        // Strict tenant isolation: only this exact supermarket's products.
+        .eq('supermarket_id', supermarketId)
+        .order('id'));
       
       if (productsError) {
         console.error('❌ Error loading products:', productsError);
@@ -505,15 +516,15 @@ const CashierPortal = () => {
         throw productsError;
       }
 
-      // Build query for inventory
-      let inventoryQuery = supabase
+      // Most inventory rows are store-scoped. The NULL branch keeps products
+      // created before inventory isolation was introduced usable; product rows
+      // themselves are still restricted to this supermarket above. Prefer an
+      // exact store row over a legacy row when both exist.
+      const { data: inventoryData, error: inventoryError } = await fetchAllRows(() => supabase
         .from('inventory')
-        .select('product_id, current_stock, reserved_stock, minimum_stock, reorder_point, supermarket_id');
-      
-      // Strict tenant isolation: only this exact supermarket's inventory.
-      inventoryQuery = inventoryQuery.eq('supermarket_id', supermarketId);
-      
-      const { data: inventoryData, error: inventoryError } = await inventoryQuery;
+        .select('product_id, current_stock, reserved_stock, minimum_stock, reorder_point, supermarket_id')
+        .or(`supermarket_id.eq.${supermarketId},supermarket_id.is.null`)
+        .order('product_id'));
       
       if (inventoryError) {
         console.warn('⚠️ Error loading inventory:', inventoryError);
@@ -522,7 +533,12 @@ const CashierPortal = () => {
       // Create inventory lookup map
       const inventoryMap = {};
       inventoryData?.forEach(inv => {
-        inventoryMap[inv.product_id] = inv;
+        const previous = inventoryMap[inv.product_id];
+        const isExactStoreRow = inv.supermarket_id === supermarketId;
+        const previousIsLegacyRow = previous && !previous.supermarket_id;
+        if (!previous || (isExactStoreRow && previousIsLegacyRow)) {
+          inventoryMap[inv.product_id] = inv;
+        }
       });
 
       // Wholesale stores price by quantity tier, not a single flat price —
@@ -597,12 +613,12 @@ const CashierPortal = () => {
           variants: variantsByProduct[product.id] || [],
           batches: sellableBatches(batchesByProduct[product.id]),
           // Inventory data
-          stock: inv?.current_stock || 0,
-          current_stock: inv?.current_stock || 0,
-          available_stock: (inv?.current_stock || 0) - (inv?.reserved_stock || 0),
-          reserved_stock: inv?.reserved_stock || 0,
-          minimum_stock: inv?.minimum_stock || 10,
-          reorder_point: inv?.reorder_point || 20
+          stock: Number(inv?.current_stock) || 0,
+          current_stock: Number(inv?.current_stock) || 0,
+          available_stock: (Number(inv?.current_stock) || 0) - (Number(inv?.reserved_stock) || 0),
+          reserved_stock: Number(inv?.reserved_stock) || 0,
+          minimum_stock: Number(inv?.minimum_stock) || 10,
+          reorder_point: Number(inv?.reorder_point) || 20
         };
       });
 
