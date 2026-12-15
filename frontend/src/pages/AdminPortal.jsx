@@ -58,6 +58,14 @@ const ManagerOfflineWarmup = React.lazy(() => import('./ManagerPortal'));
 const SupplierOfflineWarmup = React.lazy(() => import('./SupplierPortal'));
 const CustomerOfflineWarmup = React.lazy(() => import('./CustomerDashboard'));
 
+// Older saved configurations call the shared staff workspace
+// `employeePortal`. Normalize that legacy value so the admin UI never shows
+// two names for the same cashier experience.
+const normalizePortalConfig = (config = {}) => ({
+  ...config,
+  employeePortal: 'Cashier Portal'
+});
+
 const AdminPortal = ({ authenticatedUser = null }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -1115,7 +1123,9 @@ const AdminPortal = ({ authenticatedUser = null }) => {
   // Portal Configuration Management - Real Data Integration
   const [portalConfig, setPortalConfig] = useState({
     adminPortal: 'Admin Portal',
-    employeePortal: 'Employee Portal',
+    // The legacy key remains for saved configurations, but the only staff
+    // workspace exposed in the admin UI is Cashier Portal.
+    employeePortal: 'Cashier Portal',
     managerPortal: 'Manager Portal',
     customerPortal: 'Customer Portal',
     supplierPortal: 'Supplier Portal',
@@ -1167,14 +1177,14 @@ const AdminPortal = ({ authenticatedUser = null }) => {
       const response = await portalConfigService.getPortalConfiguration();
       
       if (response.success) {
-        setPortalConfig(response.data);
+        setPortalConfig(normalizePortalConfig(response.data));
         showNotification('Portal configuration loaded successfully', 'success');
       } else {
         // Fallback to localStorage or default
         const savedConfig = localStorage.getItem('portalConfiguration');
         if (savedConfig) {
           const parsedConfig = JSON.parse(savedConfig);
-          setPortalConfig(parsedConfig);
+          setPortalConfig(normalizePortalConfig(parsedConfig));
           showNotification('Portal configuration loaded from local storage', 'warning');
         } else {
           showNotification('Using default portal configuration', 'info');
@@ -2444,8 +2454,9 @@ const AdminPortal = ({ authenticatedUser = null }) => {
       const response = await portalConfigService.getPortalConfiguration();
       
       if (response.success) {
-        setPortalConfig(response.data);
-        setConfigForm({ ...response.data });
+        const normalizedConfig = normalizePortalConfig(response.data);
+        setPortalConfig(normalizedConfig);
+        setConfigForm({ ...normalizedConfig });
       } else {
         showNotification('Failed to load latest configuration', 'warning');
         setConfigForm({ ...portalConfig });
@@ -2479,7 +2490,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
 
       if (response.success) {
         // Update local state with server response
-        setPortalConfig(response.data);
+        setPortalConfig(normalizePortalConfig(response.data));
         
         // Send real-time update via WebSocket
         if (wsConnection && wsConnection.readyState === 1) {
@@ -2530,8 +2541,9 @@ const AdminPortal = ({ authenticatedUser = null }) => {
       const response = await portalConfigService.resetPortalConfiguration();
 
       if (response.success) {
-        setPortalConfig(response.data);
-        setConfigForm(response.data);
+        const normalizedConfig = normalizePortalConfig(response.data);
+        setPortalConfig(normalizedConfig);
+        setConfigForm(normalizedConfig);
 
         // Send real-time update
         if (wsConnection && wsConnection.readyState === 1) {
@@ -2593,7 +2605,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
   // Setup real-time configuration updates
   const setupRealTimeConfigUpdates = () => {
     const cleanup = portalConfigService.setupRealTimeListener((updatedConfig) => {
-      setPortalConfig(updatedConfig);
+      setPortalConfig(normalizePortalConfig(updatedConfig));
       showNotification('Portal configuration updated by another admin', 'info');
     });
     
@@ -4772,7 +4784,10 @@ const AdminPortal = ({ authenticatedUser = null }) => {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {[
                 { key: 'adminPortal', label: 'Admin Portal', icon: '👑', color: 'red' },
-                { key: 'employeePortal', label: 'Employee Portal', icon: '👨‍💼', color: 'blue' },
+                // Employee and cashier now share one workspace. Keep the
+                // legacy config key for saved settings, but expose only the
+                // cashier name to admins.
+                { key: 'employeePortal', label: 'Cashier Portal', icon: '💰', color: 'blue' },
                 { key: 'managerPortal', label: 'Manager Portal', icon: '👔', color: 'green' },
                 { key: 'customerPortal', label: 'Customer Portal', icon: '🛍️', color: 'yellow' },
                 { key: 'supplierPortal', label: 'Supplier Portal', icon: '🏭', color: 'purple' },
@@ -5860,7 +5875,6 @@ const AdminPortal = ({ authenticatedUser = null }) => {
         menuItems={[
           { label: 'Manager portal', icon: FiUsers, onClick: () => navigate('/manager-portal') },
           { label: 'Cashier portal', icon: FiShoppingCart, onClick: () => navigate('/cashier-portal') },
-          { label: 'Employee portal', icon: FiUsers, onClick: () => navigate('/employee-portal') },
           { label: 'Supplier portal', icon: FiPackage, onClick: () => navigate('/supplier-portal') },
           { label: 'Customer portal', icon: FiUser, onClick: () => navigate('/customer-dashboard') },
           { label: pendingUsers.length > 0 ? `Notifications (${pendingUsers.length} pending)` : 'Notifications', icon: FiBell, onClick: () => setActiveSection('users') },

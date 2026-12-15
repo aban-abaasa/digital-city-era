@@ -21,7 +21,7 @@ const CACHED_WORKSPACE_ROUTES = {
   admin: '/admin-portal',
   manager: '/manager-portal',
   cashier: '/cashier-portal',
-  employee: '/employee-portal',
+  employee: '/cashier-portal',
   supplier: '/supplier-portal',
   customer: '/customer-dashboard',
 };
@@ -43,12 +43,13 @@ const getLocalLandingRoute = () => {
 };
 
 // Portals are separate lazily-loaded pages (see utils/portalPages.js)
-import { PORTAL_LOADERS, loadCashierStation } from '@/utils/portalPages';
+import { PORTAL_LOADERS } from '@/utils/portalPages';
 import PortalPageFallback from '@/components/PortalPageFallback';
 const AdminPortal = lazy(PORTAL_LOADERS.admin);
 const ManagerPortal = lazy(PORTAL_LOADERS.manager);
-const CashierPortal = lazy(loadCashierStation);
-const EmployeePortal = lazy(PORTAL_LOADERS.cashier);
+// Cashier and employee routes intentionally share the exact same UX.
+const CashierPortal = lazy(PORTAL_LOADERS.cashier);
+const EmployeePortal = CashierPortal;
 const SupplierPortal = lazy(PORTAL_LOADERS.supplier);
 const CustomerDashboard = lazy(PORTAL_LOADERS.customer);
 
@@ -397,6 +398,8 @@ function App() {
               <Route path="/cashier-portal" element={<RoleProtectedRoute minLevel={1}><CashierPortal /></RoleProtectedRoute>} />
               <Route path="/cashier" element={<RoleProtectedRoute minLevel={1}><CashierPortal /></RoleProtectedRoute>} />
 
+              {/* Legacy employee URLs remain valid, but intentionally render
+                  the same single Cashier Portal workspace. */}
               <Route path="/employee-portal" element={<RoleProtectedRoute minLevel={1}><EmployeePortal /></RoleProtectedRoute>} />
               <Route path="/employee" element={<RoleProtectedRoute minLevel={1}><EmployeePortal /></RoleProtectedRoute>} />
 

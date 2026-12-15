@@ -180,7 +180,7 @@ const MainLanding = () => {
         secondary: '8 Active Tasks',
         tertiary: '4.8★ Rating'
       },
-      route: '/employee-portal',
+      route: '/cashier-portal',
       cta: 'Access Cashier Portal',
       benefits: [
         'Fast transaction processing',

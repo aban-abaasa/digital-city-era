@@ -279,7 +279,7 @@ class PortalConfigService {
   getDefaultConfiguration() {
     return {
       adminPortal: 'Admin Portal',
-      employeePortal: 'Employee Portal',
+      employeePortal: 'Cashier Portal',
       managerPortal: 'Manager Portal',
       customerPortal: 'Customer Portal',
       supplierPortal: 'Supplier Portal',

@@ -625,7 +625,7 @@ const UnifiedProfilePage = ({ onClose } = {}) => {
     const routes = {
       admin: '/admin-portal',
       manager: '/manager-portal',
-      cashier: '/employee-portal',
+      cashier: '/cashier-portal',
       customer: '/customer-dashboard',
       supplier: '/supplier-portal'
     };

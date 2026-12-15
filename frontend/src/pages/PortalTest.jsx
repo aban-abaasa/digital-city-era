@@ -140,10 +140,10 @@ const PortalTest = () => {
                 Manager Portal
               </Link>
               <Link
-                to="/employee-portal"
+                to="/cashier-portal"
                 className="bg-white text-blue-600 px-6 py-3 rounded-lg font-semibold hover:bg-gray-100 transition-all duration-300"
               >
-                Employee Portal
+                Cashier Portal
               </Link>
               <Link
                 to="/supplier-portal"

@@ -226,7 +226,7 @@ const EmployeeAuth = () => {
         if (userData?.role === 'employee') {
           // Priority 1: If already approved - let them in
           if (userData.is_active) {
-            navigate('/employee-portal');
+            navigate('/cashier-portal');
             return;
           }
           
@@ -624,7 +624,7 @@ const EmployeeAuth = () => {
       }));
 
       notificationService.show('✅ Welcome back, Employee!', 'success');
-      navigate('/employee-portal');
+      navigate('/cashier-portal');
 
     } catch (error) {
       console.error('Login error:', error);
@@ -1287,7 +1287,7 @@ const EmployeeAuth = () => {
               </div>
               <div>
                 <h1 className="text-4xl font-bold">Supermartkera</h1>
-                <p className="text-indigo-100">Employee Portal</p>
+              <p className="text-indigo-100">Cashier Portal</p>
               </div>
             </div>
             <p className="text-xl text-indigo-50">
@@ -1330,7 +1330,7 @@ const EmployeeAuth = () => {
             </div>
             <div>
               <h2 className="text-2xl font-bold text-gray-900">Supermartkera</h2>
-              <p className="text-sm text-gray-600">Employee Portal</p>
+              <p className="text-sm text-gray-600">Cashier Portal</p>
             </div>
           </div>
 

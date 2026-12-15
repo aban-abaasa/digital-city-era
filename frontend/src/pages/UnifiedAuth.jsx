@@ -129,7 +129,7 @@ const UnifiedAuth = () => {
     if (role === 'admin') return '/admin-portal';
     if (role === 'manager') return '/manager-portal';
     if (role === 'supplier') return '/supplier-portal';
-    if (role === 'employee' || role === 'cashier') return '/employee-portal';
+    if (role === 'employee' || role === 'cashier') return '/cashier-portal';
 
     return '/customer-dashboard';
   };

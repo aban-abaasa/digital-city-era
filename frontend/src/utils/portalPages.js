@@ -8,14 +8,17 @@
 export const PORTAL_LOADERS = {
   admin: () => import('@/pages/AdminPortal'),
   manager: () => import('@/pages/ManagerPortal'),
+  // Cashier and employee accounts use one workstation experience. Keep one
+  // loader here so route changes cannot accidentally bring back two different
+  // POS pages.
   cashier: () => import('@/pages/cashier portal'),
   supplier: () => import('@/pages/SupplierPortal'),
   customer: () => import('@/pages/CustomerDashboard')
 };
 
-// The standalone /cashier-portal page (CushierPortal) is not one of the
-// switcher's targets, but is still split out the same way.
-export const loadCashierStation = () => import('@/pages/CushierPortal');
+// Kept as a named loader for callers that used the old cashier station entry.
+// It intentionally resolves to the same unified page as every cashier route.
+export const loadCashierStation = PORTAL_LOADERS.cashier;
 
 export const prefetchPortal = (portalId) => {
   const load = PORTAL_LOADERS[portalId];

@@ -16,8 +16,8 @@ supabase.auth.onAuthStateChange((event) => {
 export const ROLE_HOME = {
   admin: '/admin-portal',
   manager: '/manager-portal',
-  cashier: '/employee-portal',
-  employee: '/employee-portal',
+  cashier: '/cashier-portal',
+  employee: '/cashier-portal',
   supplier: '/supplier-portal',
   customer: '/customer-dashboard'
 };

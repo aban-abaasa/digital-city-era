@@ -14,7 +14,7 @@ export const usePortalConfig = () => {
 export const PortalConfigProvider = ({ children }) => {
   const [portalConfig, setPortalConfig] = useState({
     adminPortal: 'Admin Portal',
-    employeePortal: 'Employee Portal',
+    employeePortal: 'Cashier Portal',
     managerPortal: 'Manager Portal',
     customerPortal: 'Customer Portal',
     supplierPortal: 'Supplier Portal',
@@ -212,7 +212,7 @@ export const PortalConfigProvider = ({ children }) => {
   const resetToDefault = async () => {
     const defaultConfig = {
       adminPortal: 'Admin Portal',
-      employeePortal: 'Employee Portal',
+      employeePortal: 'Cashier Portal',
       managerPortal: 'Manager Portal',
       customerPortal: 'Customer Portal',
       supplierPortal: 'Supplier Portal',
