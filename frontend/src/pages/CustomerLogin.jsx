@@ -86,6 +86,7 @@ const CustomerLogin = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loginMethod, setLoginMethod] = useState('email'); // 'email' or 'phone'
+  const [showRegistrationInfo, setShowRegistrationInfo] = useState(false);
   const [showIcaneraLogin, setShowIcaneraLogin] = useState(false);
   const [icaneraEmail, setIcaneraEmail] = useState('');
   const [icaneraPassword, setIcaneraPassword] = useState('');
@@ -613,7 +614,7 @@ const CustomerLogin = () => {
             </button>
 
             {showIcaneraLogin && (
-              <form onSubmit={handleIcaneraLogin} className="mb-6 space-y-3">
+              <form id="icanera-access-form" onSubmit={handleIcaneraLogin} className="mb-6 space-y-3">
                 <CanweFields />
                 {icaneraStep?.status === 'mfa_required' ? (
                   <>
@@ -800,12 +801,63 @@ const CustomerLogin = () => {
 
             <div className="mt-6 text-center animate-fadeInUp" style={{animationDelay: '0.8s'}}>
               <p className={`text-sm ${palette.muted}`}>
-                Don't have an account?{' '}
-                <button className="sk-auth-link font-semibold transition-all duration-300">
-                  Contact us to register
+                New to Supermartkera?{' '}
+                <button
+                  type="button"
+                  onClick={() => setShowRegistrationInfo((open) => !open)}
+                  aria-expanded={showRegistrationInfo}
+                  className="sk-auth-link font-semibold transition-all duration-300"
+                >
+                  {showRegistrationInfo ? 'Hide account guide' : 'See how to join'}
                 </button>
               </p>
             </div>
+
+            {showRegistrationInfo && (
+              <section
+                className={`mt-4 border-2 p-4 text-left animate-fadeInUp ${palette.themeBorder} ${palette.cardBg}`}
+                aria-label="Supermartkera account guide"
+              >
+                <h3 className={`text-base font-bold ${palette.heading}`}>One account, several ways to use the app</h3>
+                <p className={`mt-2 text-sm leading-6 ${palette.helper}`}>
+                  Supermartkera connects shopping, deliveries, rides, rewards, IcanEra Wallet payments, and supplier tools in one workspace.
+                </p>
+                <div className={`mt-3 space-y-2 text-sm leading-5 ${palette.muted}`}>
+                  <p><strong className={palette.heading}>Customer:</strong> shop, pay, track deliveries, book rides, and earn rewards.</p>
+                  <p><strong className={palette.heading}>Supplier:</strong> sign in as a customer first, then choose Become a Supplier from the customer dashboard.</p>
+                  <p><strong className={palette.heading}>Business and staff:</strong> store admins, managers, cashiers, and employees use the same sign-in and receive access through their assigned role.</p>
+                </div>
+                <p className={`mt-3 text-sm leading-5 ${palette.helper}`}>
+                  Google creates or opens your account. IcanEra signs you in with your existing IcanEra credentials and verification code when required. After sign-in, you are sent to the workspace your account can access.
+                </p>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => { setShowRegistrationInfo(false); handleGoogleSignIn(); }}
+                    disabled={isLoading}
+                    className={`flex min-h-[3rem] items-center justify-center gap-2 border-2 px-3 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${palette.altButton}`}
+                  >
+                    <SiGoogle className="h-4 w-4 shrink-0 text-red-500" />
+                    Continue with Google
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetIcaneraLogin();
+                      setShowRegistrationInfo(false);
+                      setShowIcaneraLogin(true);
+                      window.setTimeout(() => document.getElementById('icanera-access-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+                    }}
+                    disabled={icaneraLoading}
+                    className={`flex min-h-[3rem] items-center justify-center gap-2 border-2 px-3 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${palette.altButton}`}
+                  >
+                    <FiShield className="h-4 w-4 shrink-0" />
+                    Continue with IcanEra
+                  </button>
+                </div>
+              </section>
+            )}
 
             <div className={`mt-6 pt-6 border-t animate-fadeInUp ${palette.themeBorder}`} style={{animationDelay: '0.9s'}}>
               <div className="flex items-center justify-center space-x-4">
