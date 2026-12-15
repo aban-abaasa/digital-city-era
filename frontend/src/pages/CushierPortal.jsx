@@ -151,6 +151,12 @@ const CashierPortal = () => {
   // �🔥 SUPABASE REAL-TIME PRODUCTS - Loaded from Database
   const [products, setProducts] = useState([]);
   const [productsLoading, setProductsLoading] = useState(false); // Start as false, set to true only when actively loading
+  const productsRef = useRef([]);
+  const productRefreshInFlightRef = useRef(false);
+  const productRefreshQueuedRef = useRef(false);
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
   const [searchTerm, setSearchTerm] = useState('');
   const productSearchInputRef = useRef(null);
   const searchTermRef = useRef(searchTerm);
@@ -325,11 +331,11 @@ const CashierPortal = () => {
   // 🔥 Load products from Supabase on component mount
   useEffect(() => {
     // Then load products
-    loadProductsFromSupabase();
+    loadersRef.current.loadProducts?.();
     
     if (supabaseConfig.localBusinessServer) {
       if (supabaseConfig.localServerEdition === 'lite') {
-        const refreshTimer = window.setInterval(() => loadProductsFromSupabase(), 15000);
+        const refreshTimer = window.setInterval(() => loadersRef.current.loadProducts?.(), 15000);
         return () => window.clearInterval(refreshTimer);
       }
       const localCatalogChannel = supabase
@@ -342,7 +348,7 @@ const CashierPortal = () => {
             table: 'business_local_catalog',
             filter: `business_id=eq.${supabaseConfig.businessId}`,
           },
-          () => loadProductsFromSupabase()
+          () => loadersRef.current.loadProducts?.()
         )
         .subscribe();
       return () => { supabase.removeChannel(localCatalogChannel); };
@@ -351,13 +357,13 @@ const CashierPortal = () => {
     // Subscribe to real-time product updates
     const productSubscription = inventoryService.subscribeToProductChanges((payload) => {
       console.log('📡 Product change detected in Cashier Portal:', payload);
-      loadProductsFromSupabase(); // Reload products on any change
+      loadersRef.current.loadProducts?.(); // Refresh without hiding the loaded catalog
     });
     
     // Subscribe to real-time inventory updates
     const inventorySubscription = inventoryService.subscribeToInventoryChanges((payload) => {
       console.log('📡 Inventory change detected in Cashier Portal:', payload);
-      loadProductsFromSupabase(); // Reload products on stock changes
+      loadersRef.current.loadProducts?.(); // Refresh without hiding the loaded catalog
     });
     
     return () => {
@@ -427,6 +433,16 @@ const CashierPortal = () => {
 
   // Function to load products from Supabase using secure RPC
   const loadProductsFromSupabase = async () => {
+    // Realtime events, the local-server poll, reconnects, and offline-sale
+    // syncs can arrive together. Keep one refresh in flight and do at most one
+    // gentle follow-up instead of stacking requests and repainting the grid.
+    if (productRefreshInFlightRef.current) {
+      productRefreshQueuedRef.current = true;
+      return;
+    }
+    productRefreshInFlightRef.current = true;
+    const hadVisibleProducts = productsRef.current.length > 0;
+
     try {
       console.log('🛒 Loading products from Supabase...');
       
@@ -447,14 +463,17 @@ const CashierPortal = () => {
       console.log('Loading products for supermarket:', supermarketId);
 
       if (!supermarketId) {
-        setProducts([]);
-        toast.info('No supermarket is assigned to this cashier account.');
+        if (!productsRef.current.length) {
+          setProducts([]);
+          toast.info('No supermarket is assigned to this cashier account.');
+        }
         return;
       }
 
       // The last good copy of this store's products, kept on the device. Used
       // whenever the live load can't complete, so the till never goes blank.
       const showSavedCatalog = async () => {
+        if (productsRef.current.length > 0) return true;
         const saved = await loadCatalog(supermarketId);
         if (!saved || saved.products.length === 0) return false;
         setProducts(saved.products);
@@ -480,7 +499,7 @@ const CashierPortal = () => {
 
       // Show a spinner only when there is nothing on screen yet. A refresh can
       // continue in the background while the saved products remain usable.
-      if (!hasSavedCatalog) setProductsLoading(true);
+      if (!hasSavedCatalog && !productsRef.current.length) setProductsLoading(true);
 
       // Reads every row of a store's table (the API returns at most 1000 per
       // request) — the saved offline copy has to hold the whole catalog, not
@@ -514,7 +533,9 @@ const CashierPortal = () => {
         if (catalogResult.error) {
           console.warn('Local catalog is unavailable:', catalogResult.error);
           if (await showSavedCatalog()) {
-            toast.info('Using the last catalog saved on this device while the local server reconnects.');
+            if (!hadVisibleProducts) {
+              toast.info('Using the last catalog saved on this device while the local server reconnects.');
+            }
           } else {
             toast.info('The local server catalog is still syncing or is unavailable. Try refresh in a moment.');
           }
@@ -540,13 +561,18 @@ const CashierPortal = () => {
           categoryName: 'General',
         }));
 
-        setCatalogSavedAt(null);
-        setProducts(localProducts);
+        // A transient empty catalog must not blank a working till. A non-empty
+        // response replaces the rows atomically, so the visible grid never
+        // passes through a loading/empty state.
+        if (localProducts.length || !productsRef.current.length) {
+          setCatalogSavedAt(null);
+          setProducts(localProducts);
+        }
         saveCatalog(supermarketId, localProducts);
         saveCachedIdentity({ supermarketId });
-        if (localProducts.length) {
+        if (localProducts.length && !hadVisibleProducts) {
           toast.success(`Loaded ${localProducts.length} products from the business server.`);
-        } else {
+        } else if (!localProducts.length && !hadVisibleProducts) {
           toast.info('No products have synced to this business server yet.');
         }
         return;
@@ -590,7 +616,9 @@ const CashierPortal = () => {
       if (productsResult.error || inventoryResult.error) {
         console.warn('⚠️ Live product load failed, using saved copy:', productsResult.error || inventoryResult.error);
         if (await showSavedCatalog()) {
-          toast.info("📴 Can't reach the server — showing products saved on this device.");
+          if (!hadVisibleProducts) {
+            toast.info("📴 Can't reach the server — showing products saved on this device.");
+          }
           return;
         }
         toast.error("Couldn't load products and none are saved on this device yet.");
@@ -686,21 +714,35 @@ const CashierPortal = () => {
 
       if (productsWithInventory.length > 0) {
         setProducts(productsWithInventory);
-        toast.success(`✅ Loaded ${productsWithInventory.length} products`);
-        console.log(`🎯 Loaded ${productsWithInventory.length} products from database`);
+        if (!hadVisibleProducts) toast.success(`✅ Loaded ${productsWithInventory.length} products`);
+        console.log(`🎯 Refreshed ${productsWithInventory.length} products from database`);
       } else {
-        // No products at all
-        setProducts([]);
-        console.log('⚠️ No products found in products table');
-        toast.info('No products in database. Go to Admin Portal to add products.');
+        // Do not erase a working catalog because a refresh briefly returned no
+        // rows (for example while RLS/session state is settling).
+        if (!productsRef.current.length) {
+          setProducts([]);
+          console.log('⚠️ No products found in products table');
+          toast.info('No products in database. Go to Admin Portal to add products.');
+        } else {
+          console.warn('⚠️ Refresh returned no products; keeping the loaded catalog on screen.');
+        }
       }
     } catch (error) {
       console.error('❌ Error loading products:', error);
       // Keep whatever is already on screen (live or saved) instead of blanking
       // the till over a failed refresh.
-      toast.error('Failed to load products: ' + error.message);
+      if (!hadVisibleProducts && !productsRef.current.length) {
+        toast.error('Failed to load products: ' + error.message);
+      } else {
+        console.warn('Background product refresh failed; keeping the loaded catalog:', error.message);
+      }
     } finally {
       setProductsLoading(false);
+      productRefreshInFlightRef.current = false;
+      if (productRefreshQueuedRef.current) {
+        productRefreshQueuedRef.current = false;
+        window.setTimeout(() => loadersRef.current.loadProducts?.(), 250);
+      }
     }
   };
 
