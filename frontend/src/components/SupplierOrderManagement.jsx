@@ -414,9 +414,15 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
             (order.supplier_business_profile_id && supplier.supplier_business_profile_id === order.supplier_business_profile_id)
             || String(supplier.id) === String(order.supplier_id)
           );
+          const supplierCompanyName = selectedSupplier?.company_name
+            || selectedSupplier?.business_name
+            || order.supplier_name
+            || 'Supplier company';
           return {
             ...order,
-            supplierName: order.supplier_name || selectedSupplier?.company_name || 'Supplier',
+            // Prefer the supplier directory's registered company name. Older
+            // orders often contain a generic/short supplier_name snapshot.
+            supplierName: supplierCompanyName,
             total_amount_ugx: total,
             amount_paid_ugx: paid,
             balance_due_ugx: Math.max(0, total - paid),
@@ -1630,8 +1636,13 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
               <FiArrowLeft className="h-5 w-5" />
               <span>Back</span>
             </button>
-            <h2 className="so-page-title">{PAGE_TITLES[ordersPage]}</h2>
-            <button type="button" className="so-new so-new-small" onClick={() => setShowCreateModal(true)}>
+            <div className="so-page-heading">
+              <h2 className="so-page-title">{PAGE_TITLES[ordersPage]}</h2>
+              <span className="so-page-subtitle">
+                {ordersPage === 'active' ? 'Supplier inbox' : ordersPage === 'history' ? 'Completed supplier orders' : 'Store stock'}
+              </span>
+            </div>
+            <button type="button" className="so-new so-new-small" aria-label="New supply request" onClick={() => setShowCreateModal(true)}>
               <FiPlus className="h-4 w-4" /> <span>New supply request</span>
             </button>
           </header>
@@ -1697,6 +1708,16 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
               </>
             ) : (
               <>
+                <div className="so-page-context" aria-live="polite">
+                  <span className="so-page-context-label">
+                    <FiTruck aria-hidden="true" />
+                    <span>
+                      <strong>{ordersPage === 'active' ? 'Supplier deliveries' : 'Supplier order history'}</strong>
+                      <small>{ordersPage === 'active' ? 'Keep every company and payment in view' : 'Review your approved supplier orders'}</small>
+                    </span>
+                  </span>
+                  <span className="so-page-context-count">{filteredOrders.length} {filteredOrders.length === 1 ? 'order' : 'orders'}</span>
+                </div>
                 <SoFold title="Search & filters" badge={hasActiveFilters ? 'On' : null} startOpen={hasActiveFilters}>
             <div className="so-filters">
         <div className="space-y-4">
@@ -1814,14 +1835,25 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
                 onClick={() => setExpandedOrderId(expandedOrderId === order.id ? null : order.id)}
               >
                 <span className="supplier-order-summary-main">
-                  <span className="supplier-order-number">{order.po_number}</span>
-                  <span className={`supplier-order-status ${getStatusColor(order.status)}`}>
-                    {order.status?.replace(/_/g, ' ')}
+                  <span className="supplier-order-topline">
+                    <span className="supplier-order-number">{order.po_number}</span>
+                    <span className={`supplier-order-status ${getStatusColor(order.status)}`}>
+                      {order.status?.replace(/_/g, ' ')}
+                    </span>
                   </span>
-                  <span className="supplier-order-meta">
-                    <span>{order.supplierName}</span>
-                    <span aria-hidden="true">/</span>
-                    <span>{new Date(order.order_date).toLocaleDateString()}</span>
+                  <span className="supplier-order-identity">
+                    <span className="supplier-order-avatar" aria-hidden="true">
+                      {(order.supplierName || 'S').trim().slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="supplier-order-identity-copy">
+                      <span className="supplier-order-kicker">Supplier company</span>
+                      <strong className="supplier-order-supplier-name">{order.supplierName || 'Supplier company'}</strong>
+                      <span className="supplier-order-meta">
+                        <span>{new Date(order.order_date).toLocaleDateString()}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{getOrderItems(order.items).length} {getOrderItems(order.items).length === 1 ? 'product' : 'products'}</span>
+                      </span>
+                    </span>
                   </span>
                 </span>
                 <span className="supplier-order-summary-end">

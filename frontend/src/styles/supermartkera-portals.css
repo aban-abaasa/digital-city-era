@@ -1841,6 +1841,57 @@
 }
 @media (prefers-reduced-motion: reduce) { .so-page { animation: none; } }
 
+/* Supply request refresh: make the registered supplier company the visual
+   anchor of every row. The colors deliberately come from the portal tokens so
+   the cards remain legible in both the ivory and dark-green themes. */
+.so-page-heading { min-width: 0; flex: 1; }
+.so-page-heading .so-page-title { display: block; }
+.so-page-subtitle { display: block; margin-top: 0.08rem; color: rgba(255, 255, 255, 0.72); font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.so-page-bar .so-new-small { flex: none; }
+.so-page-context { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.35rem 0 0.2rem; padding: 0.7rem 0.8rem; border: 1px solid var(--sorders-line); border-radius: 0.9rem; background: linear-gradient(135deg, var(--sorders-soft), var(--sorders-panel)); }
+.so-page-context-label { display: flex; min-width: 0; align-items: center; gap: 0.6rem; }
+.so-page-context-label > svg { width: 1.15rem; height: 1.15rem; flex: none; color: #8a6d1f; }
+.so-page-context-label > span { display: flex; min-width: 0; flex-direction: column; gap: 0.08rem; }
+.so-page-context-label strong { color: var(--sorders-text); font-size: 0.78rem; line-height: 1.2; }
+.so-page-context-label small { overflow: hidden; color: var(--sorders-muted); font-size: 0.64rem; text-overflow: ellipsis; white-space: nowrap; }
+.so-page-context-count { flex: none; border: 1px solid var(--sorders-line); border-radius: 999px; background: var(--sorders-panel); color: var(--sorders-text); padding: 0.25rem 0.55rem; font-size: 0.65rem; font-weight: 800; white-space: nowrap; }
+.so-page .so-list { padding-top: 0.25rem; }
+.so-page .so-order { margin: 0.55rem 0; overflow: hidden; border: 1px solid var(--sorders-line); border-left: 4px solid #c4a052; border-radius: 1rem; background: var(--sorders-panel); box-shadow: 0 0.45rem 1.2rem rgba(49, 46, 129, 0.07); }
+.so-page .so-order.is-pending { border-left-color: #eab308; }
+.so-page .so-order.is-sent { border-left-color: #6366f1; }
+.so-page .so-order.is-approved { border-left-color: #22c55e; }
+.so-page .so-order.is-cancelled { border-left-color: #ef4444; }
+.so-page .supplier-order-summary { min-height: 5.55rem; align-items: flex-start; padding: 0.78rem 0.8rem; }
+.so-page .supplier-order-summary-main { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 0.38rem; }
+.supplier-order-topline { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 0.42rem; }
+.so-page .supplier-order-identity { display: flex; min-width: 0; max-width: 100%; align-items: center; gap: 0.55rem; }
+.supplier-order-avatar { display: grid; width: 2.15rem; height: 2.15rem; flex: none; place-items: center; border: 1px solid var(--sorders-line); border-radius: 0.7rem; background: var(--sorders-soft); color: #312e81; font-size: 0.9rem; font-weight: 900; }
+.supplier-order-identity-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.1rem; }
+.supplier-order-kicker { color: var(--sorders-muted); font-size: 0.54rem; font-weight: 800; letter-spacing: 0.13em; line-height: 1; text-transform: uppercase; }
+.supplier-order-supplier-name { display: block; max-width: min(46vw, 24rem); overflow: hidden; color: var(--sorders-text); font-size: 0.91rem; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.so-page .supplier-order-meta { display: flex; min-width: 0; max-width: 100%; grid-column: auto; align-items: center; gap: 0.32rem; margin: 0; overflow: hidden; color: var(--sorders-muted); font-size: 0.67rem; line-height: 1.1; white-space: nowrap; }
+.so-page .supplier-order-meta > span { overflow: hidden; text-overflow: ellipsis; }
+.so-page .supplier-order-meta > span:nth-child(2) { overflow: visible; flex: none; }
+.so-page .supplier-order-summary-end { align-items: flex-start; padding-top: 0.18rem; }
+.so-page .supplier-order-money { width: 7.8rem; }
+.so-page .supplier-order-summary:hover { background: var(--sorders-soft) !important; }
+[data-theme="dark"] .so-page .so-order { box-shadow: 0 0.55rem 1.35rem rgba(0, 0, 0, 0.24); }
+[data-theme="dark"] .supplier-order-avatar { color: #f5dfa0; }
+[data-theme="dark"] .supplier-order-supplier-name { color: #f3f7f2; }
+@media (max-width: 640px) {
+  .so-page-heading { overflow: hidden; }
+  .so-page-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .so-page-bar .so-new-small { width: 2.45rem; padding-inline: 0; }
+  .so-page-bar .so-new-small span { display: none; }
+  .so-page-context { margin-top: 0.25rem; padding: 0.62rem 0.7rem; }
+  .so-page-context-label small { max-width: 52vw; }
+  .so-page .supplier-order-summary { padding-inline: 0.68rem; }
+  .supplier-order-supplier-name { max-width: min(43vw, 12rem); font-size: 0.84rem; }
+  .supplier-order-kicker { font-size: 0.5rem; }
+  .so-page .supplier-order-money { width: 7rem; }
+  .so-page .supplier-order-money b { font-size: 0.61rem; }
+}
+
 /* Supplier order tab: full-width page content, compact rows, and space for the
    phone navigation/home indicator. It shares the same ivory and brass finish
    as the manager's supply pages. */
