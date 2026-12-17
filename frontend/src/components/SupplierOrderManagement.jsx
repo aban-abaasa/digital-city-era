@@ -57,13 +57,33 @@ const SoFold = ({ title, badge, startOpen = false, children }) => {
   );
 };
 
+const getOrderItems = (items) => {
+  if (Array.isArray(items)) return items;
+  if (typeof items === 'string') {
+    try {
+      const parsed = JSON.parse(items);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
+const getSupabaseErrorMessage = (error) => {
+  if (!error) return 'Unknown database error.';
+  const parts = [error.message, error.details, error.hint].filter(Boolean);
+  return parts.length > 0 ? parts.join(' ') : String(error);
+};
+
 // Resolve every supplier line to a product owned by the receiving store before
 // the purchase order transitions to received. The database trigger then adds
 // stock and records its batch exactly once in the same transaction.
 const prepareReceivedOrderItems = async (items, supermarketId, orderRef) => {
-  if (!Array.isArray(items) || items.length === 0) throw new Error('This order has no products to receive.');
+  const orderItems = getOrderItems(items);
+  if (orderItems.length === 0) throw new Error('This order has no products to receive.');
   const prepared = [];
-  for (const item of items) {
+  for (const item of orderItems) {
     const quantity = Number(item.quantity ?? item.qty ?? 0);
     const name = item.product_name || item.productName || item.name || '';
     if (!Number.isFinite(quantity) || quantity <= 0) throw new Error(`Enter a valid quantity for ${name || 'each product'}.`);
@@ -844,18 +864,29 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
       }
       if (!receivingStoreId) throw new Error('Your account is not assigned to a store.');
       const preparedItems = await prepareReceivedOrderItems(confirmedOrder.items, receivingStoreId, confirmedOrder.po_number || confirmedOrder.id);
-      const { data: receivedOrder, error } = await supabase.from('purchase_orders').update({
+      const { error } = await supabase.from('purchase_orders').update({
         status: 'received',
         supermarket_id: receivingStoreId,
         inventory_receiving_items: preparedItems,
         updated_at: new Date().toISOString(),
       }).eq('id', order.id)
         .eq('status', 'confirmed')
-        .not('supplier_delivery_confirmed_at', 'is', null)
-        .select('id')
-        .single();
+        .not('supplier_delivery_confirmed_at', 'is', null);
       if (error) throw error;
-      if (!receivedOrder) throw new Error('The order could not be received. Refresh and try again.');
+
+      // Do not rely on UPDATE ... RETURNING here. Some deployments have a
+      // restrictive SELECT policy on purchase_orders, which can make a
+      // successful update look like a PGRST116/no-row failure. Verify the
+      // committed state in a separate read instead.
+      const { data: receivedOrder, error: verifyError } = await supabase
+        .from('purchase_orders')
+        .select('id, status, supermarket_id')
+        .eq('id', order.id)
+        .maybeSingle();
+      if (verifyError) throw verifyError;
+      if (!receivedOrder || receivedOrder.status !== 'received') {
+        throw new Error('The order was not received. Refresh and try again.');
+      }
 
       setOrders((previous) => previous.map((row) => row.id === order.id
         ? { ...row, status: 'received', supermarket_id: receivingStoreId, added_to_pos: true }
@@ -866,7 +897,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
       }
     } catch (err) {
       console.error('Could not receive order into POS:', err);
-      toast.error('Could not receive order: ' + err.message);
+      toast.error('Could not receive order: ' + getSupabaseErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -2026,7 +2057,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
                         : order.supplier_delivery_confirmed_at
                           ? 'Receive the supplier-confirmed delivery into POS'
                           : 'This action becomes available after the supplier confirms delivery'}
-                      disabled={!order.items || order.items.length === 0 || order.added_to_pos || order.status === 'received' || order.status !== 'confirmed' || !order.supplier_delivery_confirmed_at}
+                      disabled={getOrderItems(order.items).length === 0 || order.added_to_pos || order.status === 'received' || order.status !== 'confirmed' || !order.supplier_delivery_confirmed_at}
                     >
                       <FiPlus className="h-5 w-5" />
                       <span>➕ {order.added_to_pos || order.status === 'received' ? 'Added to POS ✓' : 'Receive into POS'}</span>
