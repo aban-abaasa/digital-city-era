@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import '../styles/classic-auth.css';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../services/supabase';
+import { checkSupabaseAuthAvailability, supabase } from '../services/supabase';
 import { notificationService } from '../services/notificationService';
 import {
   FiMail, FiLock, FiEye, FiEyeOff, FiUser, FiPhone,
@@ -529,6 +529,12 @@ const EmployeeAuth = () => {
 
     try {
       setLoading(true);
+      const authHealth = await checkSupabaseAuthAvailability();
+      if (!authHealth.available) {
+        notificationService.show('Google sign-in is temporarily unavailable. Please try again shortly.', 'warning');
+        setLoading(false);
+        return;
+      }
       
       // Store selected supermarket in localStorage temporarily
       localStorage.setItem('selected_supermarket', selectedSupermarket);

@@ -1,4 +1,22 @@
 import { createClient } from '@supabase/supabase-js'
+import {
+  beforeSupabaseRequest,
+  classifySupabaseResponse,
+  getSupabaseEndpointKey,
+  isTransientError,
+  recordCachedFallback,
+  recordSupabaseFailure,
+  recordSupabaseSuccess,
+  RESILIENCE_CLASSIFICATION
+} from './supabaseResilience';
+import {
+  loadSupabaseReadSnapshot,
+  saveSupabaseReadSnapshot
+} from './supabaseResilienceStorage';
+import {
+  configureSupabaseOutbox,
+  enqueueSupabaseMutation
+} from './supabaseOutbox';
 
 // Supabase configuration
 // A locally hosted business deployment can provide a public runtime config
@@ -10,6 +28,7 @@ const runtimeConfig = typeof window !== 'undefined'
 const hasRuntimeSupabaseConfig = Boolean(runtimeConfig.supabaseUrl || runtimeConfig.supabaseAnonKey);
 const supabaseUrl = hasRuntimeSupabaseConfig ? runtimeConfig.supabaseUrl : import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = hasRuntimeSupabaseConfig ? runtimeConfig.supabaseAnonKey : import.meta.env.VITE_SUPABASE_ANON_KEY;
+const supabaseReadRelayUrl = runtimeConfig.supabaseReadRelayUrl || import.meta.env.VITE_SUPABASE_READ_RELAY_URL || null;
 
 // These are public client settings. The installer may need them to claim a
 // node through the cloud RPC; never add a service-role/secret key here.
@@ -21,6 +40,7 @@ export const supabaseConfig = Object.freeze({
   businessType: runtimeConfig.businessType || null,
   businessId: runtimeConfig.businessId || null,
   supplierCompanyId: runtimeConfig.supplierCompanyId || null,
+  supabaseReadRelayUrl,
   publicWebsiteUrl: runtimeConfig.publicWebsiteUrl || null,
   receiptIncludeQr: runtimeConfig.receiptIncludeQr === true,
 });
@@ -89,10 +109,12 @@ if (typeof window !== 'undefined' && window.location.hash) {
 // Create Supabase client as singleton - Fixed pattern
 let supabaseInstance = null
 
-const SUPABASE_REQUEST_TIMEOUT_MS = 45_000;
-const SUPABASE_RETRY_DELAYS_MS = [350, 1_000];
-const RETRYABLE_RESPONSE_STATUS = new Set([502, 503, 504]);
+const configuredRequestTimeout = Number(runtimeConfig.supabaseRequestTimeoutMs || import.meta.env.VITE_SUPABASE_REQUEST_TIMEOUT_MS || 12_000);
+const SUPABASE_REQUEST_TIMEOUT_MS = Math.max(3_000, Math.min(60_000, Number.isFinite(configuredRequestTimeout) ? configuredRequestTimeout : 12_000));
+const SUPABASE_RETRY_DELAYS_MS = [350, 1_000, 2_500];
+const RETRYABLE_RESPONSE_STATUS = new Set([429, 500, 502, 503, 504]);
 const SAFE_RETRY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const READ_CACHE_MAX_BODY_BYTES = 2_000_000;
 
 const makeAbortError = () => {
   try {
@@ -104,6 +126,143 @@ const makeAbortError = () => {
   }
 };
 
+const getHeader = (headers, name) => {
+  try { return new Headers(headers || {}).get(name); } catch { return null; }
+};
+
+const headersToObject = (headers) => {
+  const result = {};
+  try {
+    new Headers(headers || {}).forEach((value, key) => {
+      // Access tokens are intentionally never written to the persistent outbox.
+      if (key.toLowerCase() !== 'authorization') result[key] = value;
+    });
+  } catch { /* malformed caller headers */ }
+  return result;
+};
+
+const getStoredAccessToken = () => {
+  try {
+    const raw = localStorage.getItem('supabase.auth.token');
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed?.access_token || parsed?.currentSession?.access_token || null;
+  } catch {
+    return null;
+  }
+};
+
+const getUserScope = (headers) => {
+  const authorization = getHeader(headers, 'authorization') || '';
+  const token = authorization.replace(/^Bearer\s+/i, '').trim();
+  if (!token || token === supabaseAnonKey) return 'anonymous';
+  try {
+    const encoded = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = encoded.padEnd(encoded.length + ((4 - (encoded.length % 4)) % 4), '=');
+    const payload = JSON.parse(globalThis.atob(padded));
+    return payload.sub || 'authenticated';
+  } catch {
+    // Never share an unidentified user's cached rows with another account on
+    // a shared till. A token suffix is only a cache namespace, not a secret.
+    return `token:${token.slice(-16)}`;
+  }
+};
+
+const isCacheableRead = (url, method) => {
+  if (String(method).toUpperCase() !== 'GET') return false;
+  const value = String(url);
+  return value.includes('/rest/v1/') || value.includes('/auth/v1/user');
+};
+
+const readCacheKey = (url, headers) => `${getUserScope(headers)}:${String(url)}`;
+
+const responseHeadersToObject = (response) => {
+  const result = {};
+  response.headers?.forEach?.((value, key) => { result[key] = value; });
+  return result;
+};
+
+const cacheSuccessfulRead = async (url, response, headers) => {
+  if (!isCacheableRead(url, 'GET') || !response?.ok) return;
+  const contentType = response.headers?.get?.('content-type') || '';
+  if (!/json|text\//i.test(contentType)) return;
+  try {
+    const body = await response.clone().text();
+    if (!body || body.length > READ_CACHE_MAX_BODY_BYTES) return;
+    await saveSupabaseReadSnapshot(readCacheKey(url, headers), body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: responseHeadersToObject(response),
+      source: 'supabase'
+    });
+  } catch { /* caching is best effort and never delays a live response */ }
+};
+
+const cachedResponse = (snapshot) => {
+  if (!snapshot || typeof Response === 'undefined') return null;
+  const headers = new Headers(snapshot.headers || { 'content-type': 'application/json' });
+  headers.set('X-Supabase-Resilience-Fallback', 'cached');
+  headers.set('X-Supabase-Cache-At', String(snapshot.cachedAt || 0));
+  return new Response(snapshot.body, {
+    status: snapshot.status || 200,
+    statusText: snapshot.statusText || 'OK',
+    headers
+  });
+};
+
+const tryReadRelay = async (url, method, headers, endpoint) => {
+  if (!supabaseReadRelayUrl || String(method).toUpperCase() !== 'GET' || typeof fetch !== 'function') return null;
+  try {
+    const relayTarget = new URL(supabaseReadRelayUrl, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+    relayTarget.searchParams.set('target', String(url));
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(makeAbortError()), 5_000);
+    const relayHeaders = new Headers(headers || {});
+    relayHeaders.set('X-Supabase-Resilience-Relay', '1');
+    const response = await fetch(relayTarget.toString(), { method: 'GET', headers: relayHeaders, signal: controller.signal });
+    globalThis.clearTimeout(timeoutId);
+    if (response.ok) {
+      recordCachedFallback(endpoint, Date.now(), 'relay');
+      return response;
+    }
+  } catch { /* relay is optional and never blocks the local cache fallback */ }
+  return null;
+};
+
+const tryReadFallback = async (url, method, headers, endpoint) => {
+  if (!isCacheableRead(url, method)) return null;
+  const relayResponse = await tryReadRelay(url, method, headers, endpoint);
+  if (relayResponse) return relayResponse;
+  const snapshot = await loadSupabaseReadSnapshot(readCacheKey(url, headers));
+  const response = cachedResponse(snapshot);
+  if (response) recordCachedFallback(endpoint, snapshot.cachedAt, snapshot.source);
+  return response;
+};
+
+const canQueueWrite = (url, method, init) => {
+  const normalizedMethod = String(method).toUpperCase();
+  if (SAFE_RETRY_METHODS.has(normalizedMethod) || String(url).includes('/auth/v1/')) return false;
+  if (typeof init?.body !== 'string' || init.body.length > READ_CACHE_MAX_BODY_BYTES) return false;
+  const contentType = getHeader(init.headers, 'content-type') || '';
+  return /json/i.test(contentType);
+};
+
+const queueFailedWrite = async (url, method, init, classification, errorOrResponse) => {
+  if (!canQueueWrite(url, method, init)) return null;
+  const headers = headersToObject(init.headers);
+  const endpoint = getSupabaseEndpointKey(url, method);
+  const status = errorOrResponse?.status;
+  return enqueueSupabaseMutation({
+    url,
+    method,
+    headers,
+    body: init.body,
+    userId: getUserScope(init.headers),
+    service: endpoint,
+    reason: errorOrResponse?.message || (status ? `HTTP ${status}` : 'Supabase request failed'),
+    classification
+  });
+};
+
 const waitBeforeRetry = (delayMs, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) {
     reject(signal.reason || makeAbortError());
@@ -112,13 +271,13 @@ const waitBeforeRetry = (delayMs, signal) => new Promise((resolve, reject) => {
 
   let timerId;
   const abort = () => {
-    window.clearTimeout(timerId);
+    globalThis.clearTimeout(timerId);
     timerId = null;
     signal?.removeEventListener('abort', abort);
     reject(signal.reason || makeAbortError());
   };
 
-  timerId = window.setTimeout(() => {
+  timerId = globalThis.setTimeout(() => {
     signal?.removeEventListener('abort', abort);
     resolve();
   }, delayMs);
@@ -126,32 +285,35 @@ const waitBeforeRetry = (delayMs, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) abort();
 });
 
-const isTransientFetchError = (error) => {
-  if (!error || error.name === 'AbortError') return false;
-  return /failed to fetch|networkerror|network request failed|network error|load failed|fetch failed|econn|enotfound/i.test(
-    error.message || String(error)
-  );
-};
-
-// Supabase occasionally returns a gateway error while Auth or PostgREST is
-// restarting. Retrying only Auth calls and idempotent reads prevents a short
-// outage from becoming a failed login or an empty portal, while avoiding
-// duplicate writes such as sales or inventory updates.
-const fetchWithSupabaseRetry = async (url, init = {}, attempt = 0) => {
+const fetchWithSupabaseRetry = async (url, init = {}, attempt = 0, options = {}) => {
   const requestUrl = String(url);
   const method = String(init.method || 'GET').toUpperCase();
   const isAuthRequest = requestUrl.includes('/auth/v1/');
   const mayRetry = isAuthRequest || SAFE_RETRY_METHODS.has(method);
   const callerSignal = init.signal;
+  const endpoint = getSupabaseEndpointKey(requestUrl, method);
 
   if (callerSignal?.aborted) throw callerSignal.reason || makeAbortError();
 
+  const circuit = beforeSupabaseRequest(endpoint, options);
+  if (!circuit.allowed) {
+    const circuitError = new Error(`Supabase circuit is open for ${endpoint}.`);
+    circuitError.name = 'SupabaseCircuitOpenError';
+    circuitError.status = 503;
+    circuitError.retryAt = circuit.retryAt;
+    recordSupabaseFailure(endpoint, circuitError, { timedOut: true });
+    const fallback = await tryReadFallback(requestUrl, method, init.headers, endpoint);
+    if (fallback) return fallback;
+    if (!options.skipOutbox) await queueFailedWrite(requestUrl, method, init, RESILIENCE_CLASSIFICATION.TRANSIENT_DEGRADED, circuitError);
+    throw circuitError;
+  }
+
   const controller = new AbortController();
   let timedOut = false;
-  let timeoutId = window.setTimeout(() => {
+  let timeoutId = globalThis.setTimeout(() => {
     timedOut = true;
     controller.abort(makeAbortError());
-  }, SUPABASE_REQUEST_TIMEOUT_MS);
+  }, options.timeoutMs || SUPABASE_REQUEST_TIMEOUT_MS);
   const abortFromCaller = () => controller.abort(callerSignal.reason || makeAbortError());
   callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
   const cleanup = () => {
@@ -171,25 +333,78 @@ const fetchWithSupabaseRetry = async (url, init = {}, attempt = 0) => {
     });
   } catch (error) {
     cleanup();
-    const canRetry = mayRetry
+    if (callerSignal?.aborted) throw error;
+    const classification = recordSupabaseFailure(endpoint, error, { timedOut, networkError: true });
+    const canRetry = !options.noRetry
+      && mayRetry
       && attempt < SUPABASE_RETRY_DELAYS_MS.length
       && !callerSignal?.aborted
-      && (timedOut || isTransientFetchError(error));
-    if (!canRetry) throw error;
+      && (timedOut || isTransientError(error, { timedOut, networkError: true }));
+    if (!canRetry) {
+      const fallback = await tryReadFallback(requestUrl, method, init.headers, endpoint);
+      if (fallback) return fallback;
+      if (!options.skipOutbox) await queueFailedWrite(requestUrl, method, init, classification, error);
+      throw error;
+    }
     await waitBeforeRetry(SUPABASE_RETRY_DELAYS_MS[attempt], callerSignal);
-    return fetchWithSupabaseRetry(requestUrl, init, attempt + 1);
+    return fetchWithSupabaseRetry(requestUrl, init, attempt + 1, options);
   }
   cleanup();
 
-  const canRetry = mayRetry
+  const classification = classifySupabaseResponse(response);
+  if (classification === RESILIENCE_CLASSIFICATION.HEALTHY) {
+    recordSupabaseSuccess(endpoint);
+    void cacheSuccessfulRead(requestUrl, response, init.headers);
+    return response;
+  }
+
+  recordSupabaseFailure(endpoint, response);
+  const canRetry = !options.noRetry
+    && mayRetry
     && RETRYABLE_RESPONSE_STATUS.has(response.status)
     && attempt < SUPABASE_RETRY_DELAYS_MS.length
     && !callerSignal?.aborted;
-  if (!canRetry) return response;
+  if (canRetry) {
+    const retryAfterHeader = Number(response.headers?.get?.('retry-after') || 0);
+    const retryAfterMs = retryAfterHeader > 0 ? Math.min(30_000, retryAfterHeader * 1_000) : SUPABASE_RETRY_DELAYS_MS[attempt];
+    try { response.body?.cancel?.(); } catch { /* response body already closed */ }
+    await waitBeforeRetry(retryAfterMs, callerSignal);
+    return fetchWithSupabaseRetry(requestUrl, init, attempt + 1, options);
+  }
 
-  try { response.body?.cancel?.(); } catch { /* response body already closed */ }
-  await waitBeforeRetry(SUPABASE_RETRY_DELAYS_MS[attempt], callerSignal);
-  return fetchWithSupabaseRetry(requestUrl, init, attempt + 1);
+  const fallback = await tryReadFallback(requestUrl, method, init.headers, endpoint);
+  if (fallback) return fallback;
+  if (!options.skipOutbox) await queueFailedWrite(requestUrl, method, init, classification, response);
+  return response;
+};
+
+const replaySupabaseOutboxMutation = (item) => {
+  const headers = new Headers(item.headers || {});
+  const token = getStoredAccessToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  headers.set('X-Supabase-Outbox-Replay', '1');
+  return fetchWithSupabaseRetry(item.url, {
+    method: item.method,
+    headers,
+    body: item.body
+  }, 0, { skipOutbox: true });
+};
+
+let healthProbeTimer = null;
+const probeSupabaseHealth = async () => {
+  if (!supabaseUrl || !supabaseAnonKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  try {
+    await fetchWithSupabaseRetry(`${String(supabaseUrl).replace(/\/+$/, '')}/auth/v1/settings`, {
+      method: 'GET',
+      headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}` }
+    }, 0, { bypassCircuit: true, skipOutbox: true, noRetry: true, timeoutMs: 5_000 });
+  } catch { /* the classifier and circuit state already record the failure */ }
+};
+
+const startSupabaseHealthProbe = () => {
+  if (healthProbeTimer || typeof window === 'undefined') return;
+  healthProbeTimer = window.setInterval(probeSupabaseHealth, 30_000);
+  window.addEventListener('online', probeSupabaseHealth);
 };
 
 function initSupabase() {
@@ -202,6 +417,8 @@ function initSupabase() {
     const sharedClients = (globalThis.__ICANERACOIN_SUPABASE_CLIENTS__ ||= {});
     if (sharedClients[supabaseUrl]) {
       supabaseInstance = sharedClients[supabaseUrl];
+      configureSupabaseOutbox({ replay: replaySupabaseOutboxMutation });
+      startSupabaseHealthProbe();
       console.log('✅ Supabase client reused from existing instance for this project');
       return supabaseInstance;
     }
@@ -245,6 +462,8 @@ function initSupabase() {
         }
       }
     })
+    configureSupabaseOutbox({ replay: replaySupabaseOutboxMutation });
+    startSupabaseHealthProbe();
     sharedClients[supabaseUrl] = supabaseInstance
     console.log('✅ Supabase client initialized with mobile-optimized settings')
   }
@@ -271,8 +490,36 @@ export const createIsolatedAuthClient = () => {
       detectSessionInUrl: false,
       storageKey: 'icanera-signin-isolated',
     },
+    global: { fetch: fetchWithSupabaseRetry }
   })
 }
+
+// OAuth navigation happens outside the React app, so a Supabase 504 normally
+// leaves the browser displaying a raw gateway error page. Check the public Auth
+// settings endpoint first and let the login screen show a retryable message
+// while the Auth service is unavailable. This deliberately uses a short,
+// independent timeout rather than the normal data-request retry policy.
+export const checkSupabaseAuthAvailability = async (timeoutMs = 5_000) => {
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return { available: false, error: new Error('Supabase is not configured.') };
+  }
+
+  try {
+    const response = await fetchWithSupabaseRetry(`${String(supabaseUrl).replace(/\/+$/, '')}/auth/v1/settings`, {
+      method: 'GET',
+      headers: {
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${supabaseAnonKey}`,
+      }
+    }, 0, { bypassCircuit: true, skipOutbox: true, noRetry: true, timeoutMs });
+    if (!response.ok) {
+      return { available: false, error: new Error(`Supabase Auth returned HTTP ${response.status}.`) };
+    }
+    return { available: true, error: null };
+  } catch (error) {
+    return { available: false, error };
+  }
+};
 
 // Authentication helpers
 export const auth = {

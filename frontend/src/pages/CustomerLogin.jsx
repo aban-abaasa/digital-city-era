@@ -18,7 +18,7 @@ import {
 } from 'react-icons/fi';
 import { SiGoogle } from 'react-icons/si';
 import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../services/supabase';
+import { checkSupabaseAuthAvailability, supabase } from '../services/supabase';
 import { signInWithIcanera } from '../services/icaneraSignIn';
 import { useTheme } from '../contexts/ThemeContext';
 import '../styles/supermartkera-auth.css';
@@ -212,6 +212,12 @@ const CustomerLogin = () => {
   const handleGoogleSignIn = async () => {
     try {
       setIsLoading(true);
+      const authHealth = await checkSupabaseAuthAvailability();
+      if (!authHealth.available) {
+        toast.error('Google sign-in is temporarily unavailable. Supabase Auth is not responding; please try again shortly.');
+        setIsLoading(false);
+        return;
+      }
       const redirectTo = `${window.location.origin}/auth/callback${safeRedirect ? `?redirect=${encodeURIComponent(safeRedirect)}` : ''}`;
 
       const { error } = await supabase.auth.signInWithOAuth({

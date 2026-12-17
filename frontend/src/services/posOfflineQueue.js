@@ -16,6 +16,7 @@
 // in sync with the real one, and every field validates identically.
 
 import { isNetworkFailure, requestPersistentStorage, precacheAppForOffline, isInstalledApp } from './posOfflineCache';
+import { classifySupabaseError, RESILIENCE_CLASSIFICATION } from './supabaseResilience';
 
 const DB_NAME = 'CashierPosOfflineDB';
 const DB_VERSION = 1;
@@ -54,9 +55,14 @@ export async function queueSale(transactionPayload, stockPayload) {
   const db = await openDB();
   const record = {
     localId: generateLocalId(),
+    idempotencyKey: generateTransactionId(),
     transactionPayload,
     stockPayload,
     queuedAt: Date.now(),
+    createdAt: Date.now(),
+    attemptCount: 0,
+    status: 'pending',
+    errorReason: null,
   };
   await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
@@ -72,8 +78,28 @@ export async function getPendingSales() {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readonly');
     const req = tx.objectStore(STORE).getAll();
-    req.onsuccess = () => resolve(req.result || []);
+    req.onsuccess = () => resolve((req.result || []).filter((sale) => sale.status !== 'blocked' && sale.status !== 'synced'));
     req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getBlockedSales() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readonly');
+    const req = tx.objectStore(STORE).getAll();
+    req.onsuccess = () => resolve((req.result || []).filter((sale) => sale.status === 'blocked'));
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function updateSale(record) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(record);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
   });
 }
 
@@ -159,6 +185,16 @@ export async function syncPendingSales({ transactionService, inventoryService, q
         synced += 1;
       } catch (err) {
         failed += 1;
+        const classification = classifySupabaseError(err);
+        if (classification === RESILIENCE_CLASSIFICATION.RESTRICTED_OR_DENIED) {
+          await updateSale({
+            ...sale,
+            status: 'blocked',
+            attemptCount: (sale.attemptCount || 0) + 1,
+            errorReason: err?.message || 'Sale was denied by Supabase'
+          });
+          continue;
+        }
         // navigator.onLine can be true with the backend unreachable (captive
         // portal, dead uplink, Supabase down). Every remaining sale would
         // fail the same way, so stop and wait for the next attempt instead of

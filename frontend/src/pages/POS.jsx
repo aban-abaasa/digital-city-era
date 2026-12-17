@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'react-toastify';
-import { createClient } from '@supabase/supabase-js';
 import { supabase as sharedSupabase, supabaseConfig } from '../services/supabase';
 import inventoryService from '../services/inventorySupabaseService';
 import { calculateTaxTotals, getTaxTreatmentLabel } from '../utils/taxPricing';
@@ -64,14 +63,10 @@ const POS = () => {
   const branding = useSupermarketBranding();
   const storeName = branding?.name || 'Your Supermarket';
 
-  // Local business deployments reuse the configured app client. Cloud-only
-  // deployments retain this page's existing Supabase project until its data
-  // source is intentionally migrated.
-  const runtimeConfig = typeof window !== 'undefined' ? (window.__APP_RUNTIME_CONFIG__ || {}) : {};
-  const hasRuntimeSupabaseConfig = Boolean(runtimeConfig.supabaseUrl || runtimeConfig.supabaseAnonKey);
-  const supabase = hasRuntimeSupabaseConfig
-    ? sharedSupabase
-    : createClient('https://zwmupgbixextqlexknnu.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp3bXVwZ2JpeGV4dHFsZXhrbiIsInJvbGUiOiJhbm9uIiwiaWF0IjoxNzAyNTU3MzE2LCJleHAiOjE3MzQwOTMzMTZ9.OjSqZ_Qz1VdxfCXUBh5B9gZGo1V6Gu3q1sN3y4pV8BA');
+  // Every portal, including this legacy POS route, must use the shared
+  // resilient client so it receives the same cache, circuit, and outbox
+  // behavior instead of silently talking to an old hardcoded project.
+  const supabase = sharedSupabase;
 
   // Core state
   const [products, setProducts] = useState([]);

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import '../styles/classic-auth.css';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../services/supabase';
+import { checkSupabaseAuthAvailability, supabase } from '../services/supabase';
 import { notificationService } from '../services/notificationService';
 import { getCachedIdentity, saveCachedIdentity } from '../services/posOfflineCache';
 import './SupplierAuth.css';
@@ -198,6 +198,12 @@ const SupplierAuth = () => {
   const handleGoogleSignIn = async () => {
     try {
       setLoading(true);
+      const authHealth = await checkSupabaseAuthAvailability();
+      if (!authHealth.available) {
+        notificationService.error('Google sign-in is temporarily unavailable. Please try again shortly.');
+        setLoading(false);
+        return;
+      }
 
       // Build explicit redirect URL (handle mobile and desktop)
       const protocol = window.location.protocol;

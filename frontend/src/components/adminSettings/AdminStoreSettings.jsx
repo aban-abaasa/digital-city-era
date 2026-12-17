@@ -683,7 +683,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
         </ul>
       </Section>
 
-      <Section id="offline-downloads" title="Offline server ZIPs" hint="Download an installer here, then create a one-time pairing code in offline server settings.">
+      <Section id="offline-downloads" title="Offline server ZIPs" hint="Download an installer here, then create a one-time pairing code in offline server settings. Downloaded ZIPs are kept on this device and remain available during Supabase outages or internet loss.">
         <div className="ass-offline-downloads">
           {OFFLINE_INSTALLERS.map((item) => (
             <a key={item.href} href={item.href} download className="ass-offline-download">

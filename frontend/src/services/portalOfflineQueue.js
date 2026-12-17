@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { compressImageFile } from '../utils/imageCompression';
 import { isNetworkFailure } from './posOfflineCache';
+import { classifySupabaseError, RESILIENCE_CLASSIFICATION } from './supabaseResilience';
 
 const DB_NAME = 'DcePortalOfflineQueue';
 const DB_VERSION = 2;
@@ -32,7 +33,21 @@ function openDB() {
 export async function enqueuePortalMutation(kind, userId, payload) {
   if (!kind || !userId) throw new Error('A signed-in account is required to save this change offline.');
   const db = await openDB();
-  const record = { id: makeId(), kind, userId, payload, queuedAt: Date.now(), sequence: 0, attempts: 0 };
+  const id = makeId();
+  const record = {
+    id,
+    idempotencyKey: id,
+    kind,
+    userId,
+    payload,
+    createdAt: Date.now(),
+    queuedAt: Date.now(),
+    sequence: 0,
+    attempts: 0,
+    attemptCount: 0,
+    status: 'pending',
+    errorReason: null
+  };
   await new Promise((resolve, reject) => {
     const tx = db.transaction([STORE, META], 'readwrite');
     const meta = tx.objectStore(META);
@@ -58,8 +73,21 @@ export async function getPendingPortalMutations(userId = null) {
     request.onerror = () => reject(request.error);
   });
   return records
+    .filter((record) => record.status !== 'blocked' && record.status !== 'synced')
     .filter((record) => !userId || record.userId === userId)
     .sort((a, b) => a.queuedAt - b.queuedAt || a.sequence - b.sequence);
+}
+
+export async function getBlockedPortalMutations(userId = null) {
+  const db = await openDB();
+  const records = await new Promise((resolve, reject) => {
+    const request = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+  });
+  return records
+    .filter((record) => record.status === 'blocked' && (!userId || record.userId === userId))
+    .sort((a, b) => a.createdAt - b.createdAt || a.sequence - b.sequence);
 }
 
 async function updateMutation(record) {
@@ -310,11 +338,19 @@ export async function syncPortalOfflineMutations() {
           detail: { kind: record.kind, userId: record.userId, payload: record.payload }
         }));
       } catch (error) {
-        const updated = { ...record, attempts: (record.attempts || 0) + 1, lastError: error?.message || 'Sync failed' };
+        const classification = classifySupabaseError(error);
+        const updated = {
+          ...record,
+          attempts: (record.attempts || 0) + 1,
+          attemptCount: (record.attemptCount || record.attempts || 0) + 1,
+          lastError: error?.message || 'Sync failed',
+          errorReason: error?.message || 'Sync failed',
+          status: classification === RESILIENCE_CLASSIFICATION.RESTRICTED_OR_DENIED ? 'blocked' : 'pending'
+        };
         await updateMutation(updated);
         console.warn(`[Portal offline sync] ${record.kind} remains queued:`, updated.lastError);
         if (record.kind === 'admin-product-create' || record.kind === 'admin-product-update') blockedAdminProducts = true;
-        if (isNetworkFailure(error)) break;
+        if (isNetworkFailure(error) || updated.status === 'pending') break;
       }
     }
     const stillPending = await getPendingPortalMutations();

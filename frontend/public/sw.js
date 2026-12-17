@@ -1,4 +1,8 @@
-const CACHE_NAME = 'supermartkera-v12';
+const CACHE_NAME = 'supermartkera-v13';
+// Installer archives are durable user downloads. Keep them in their own
+// cache so normal app deploys, Supabase outages, and app-shell cache cleanup
+// can never remove an archive an administrator already downloaded.
+const DOWNLOAD_CACHE_NAME = 'supermartkera-downloads-v1';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -95,11 +99,29 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(
-      keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-    )).then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    const downloadCache = await caches.open(DOWNLOAD_CACHE_NAME);
+
+    // Migrate ZIPs that an older service worker may have placed in the normal
+    // app cache before installer downloads got their durable cache.
+    for (const key of keys.filter((name) => name !== CACHE_NAME && name !== DOWNLOAD_CACHE_NAME)) {
+      try {
+        const oldCache = await caches.open(key);
+        const requests = await oldCache.keys();
+        await Promise.all(requests.filter(isOfflineInstallerDownload).map(async (request) => {
+          if (await downloadCache.match(request)) return;
+          const response = await oldCache.match(request);
+          if (response) await downloadCache.put(request, response);
+        }));
+      } catch { /* an old cache may disappear during an update */ }
+    }
+
+    await Promise.all(
+      keys.filter((key) => key !== CACHE_NAME && key !== DOWNLOAD_CACHE_NAME).map((key) => caches.delete(key))
+    );
+    await self.clients.claim();
+  })());
 });
 
 // The cashier portal asks for this once it has loaded online. Runtime caching
@@ -211,6 +233,38 @@ async function networkFirst(request) {
   }
 }
 
+function isOfflineInstallerDownload(request) {
+  const { pathname } = new URL(request.url);
+  return pathname.startsWith('/downloads/') && pathname.toLowerCase().endsWith('.zip');
+}
+
+async function refreshInstallerDownload(request) {
+  const cache = await caches.open(DOWNLOAD_CACHE_NAME);
+  const response = await fetchWithTimeout(request, { cache: 'no-store' });
+  if (response.ok) await cache.put(request, response.clone());
+}
+
+// Cache-first is intentional for installer archives. A successful download is
+// an artifact the administrator explicitly asked to keep on this machine. If
+// the app is online later, refresh it in the background; if Supabase or the
+// connection is degraded, the saved archive remains the response.
+async function installerDownload(event) {
+  const cache = await caches.open(DOWNLOAD_CACHE_NAME);
+  const cached = await cache.match(event.request);
+  if (cached) {
+    event.waitUntil(refreshInstallerDownload(event.request).catch(() => undefined));
+    return cached;
+  }
+
+  try {
+    const response = await fetchWithTimeout(event.request, { cache: 'no-store' });
+    if (response.ok) await cache.put(event.request, response.clone());
+    return response;
+  } catch {
+    return unavailableResponse(event.request);
+  }
+}
+
 async function refreshCachedRequest(request) {
   if (!self.navigator.onLine) return;
   const cache = await caches.open(CACHE_NAME);
@@ -226,6 +280,10 @@ async function refreshCachedRequest(request) {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
+  if (isOfflineInstallerDownload(event.request)) {
+    event.respondWith(installerDownload(event));
+    return;
+  }
   // The Era API and its developer page always go straight to the network: never cached, never answered with the app shell.
   if (/^\/(api\/v1(\/|$)|developers(\/|$))/.test(new URL(event.request.url).pathname)) return;
 

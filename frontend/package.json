@@ -9,6 +9,7 @@
     "test:add-product": "node --test tests/addProductSmarts.test.js",
     "test:farm-produce": "node --test tests/farmProduce.test.js",
     "test:ranked-products": "node --experimental-test-module-mocks --test tests/rankedProducts.test.js",
+    "test:supabase-resilience": "node --test tests/supabaseResilience.test.js",
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",

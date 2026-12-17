@@ -1,3 +1,5 @@
+import { classifySupabaseError, RESILIENCE_CLASSIFICATION } from './supabaseResilience';
+
 // ===================================================
 // 🧾📦 POS OFFLINE CACHE (Cashier portal)
 // ===================================================
@@ -72,6 +74,7 @@ const NETWORK_FAILURE_RE = /failed to fetch|networkerror|network request failed|
 export function isNetworkFailure(errOrMessage) {
   if (!errOrMessage) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (classifySupabaseError(errOrMessage) === RESILIENCE_CLASSIFICATION.TRANSIENT_DEGRADED) return true;
   if (errOrMessage.name === 'AuthRetryableFetchError') return true;
   if (errOrMessage.name === 'AbortError' && /signal is aborted|aborted without reason|timeout|timed out/i.test(errOrMessage.message || '')) return true;
   const message = typeof errOrMessage === 'string' ? errOrMessage : errOrMessage.message;
