@@ -1,7 +1,7 @@
--- Supplier catalog and supplier quote prices are buyer-facing prices with VAT
--- already included. This migration prevents quote approval from adding VAT a
--- second time. The VAT portion is extracted for reporting, while the payable
--- total remains exactly the supplier's quoted line total.
+-- Supplier catalog and supplier quote prices can be VAT-inclusive or
+-- VAT-exclusive. This migration keeps the supplier's selected tax mode on
+-- each line, extracts VAT for reporting when included, and adds VAT only when
+-- the supplier explicitly selected an exclusive price.
 --
 -- Run after ADD_SUPPLIER_PURCHASE_ORDER_QUOTES.sql.
 
@@ -40,15 +40,13 @@ BEGIN
     v_unit_price := COALESCE(NULLIF(COALESCE(v_item->>'unit_price', v_item->>'unitPrice', v_item->>'price'), '')::NUMERIC, 0);
     v_line_total := v_quantity * v_unit_price;
     v_rate := GREATEST(0, COALESCE(NULLIF(v_item->>'tax_rate', '')::NUMERIC, p_default_tax_rate, 0));
-    v_tax_included := CASE
-      WHEN p_supplier_prices_tax_included THEN TRUE
-      ELSE COALESCE(
-        NULLIF(v_item->>'tax_included', '')::BOOLEAN,
-        LOWER(COALESCE(v_item->>'price_source', '')) = 'supplier'
-          OR NULLIF(BTRIM(COALESCE(v_item->>'supplier_catalog_item_id', '')), '') IS NOT NULL,
-        FALSE
-      )
-    END;
+    v_tax_included := COALESCE(
+      NULLIF(v_item->>'tax_included', '')::BOOLEAN,
+      LOWER(COALESCE(v_item->>'price_source', '')) = 'supplier'
+        OR NULLIF(BTRIM(COALESCE(v_item->>'supplier_catalog_item_id', '')), '') IS NOT NULL,
+      p_supplier_prices_tax_included,
+      FALSE
+    );
 
     IF v_tax_included AND v_rate > 0 THEN
       v_line_tax := v_line_total - (v_line_total / (1 + v_rate / 100));
@@ -341,9 +339,10 @@ GRANT EXECUTE ON FUNCTION public.manager_review_purchase_order_quote_v1(UUID, TE
 NOTIFY pgrst, 'reload schema';
 
 -- Backfill manager-approved supplier orders created before the application
--- stopped adding VAT a second time. The existing item prices are retained;
--- only the stored accounting totals are corrected. Payment transactions and
--- amount_paid_ugx are never rewritten. Cancelled and completed orders are
+-- stored the selected tax mode. Existing item prices are retained; only the
+-- stored accounting totals are corrected. Payment transactions and
+-- amount_paid_ugx are never rewritten. Missing tax-mode flags default to
+-- inclusive for backwards compatibility. Cancelled and completed orders are
 -- intentionally left untouched.
 DO $$
 DECLARE

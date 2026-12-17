@@ -47,6 +47,7 @@ import { getCachedIdentity, isNetworkFailure, loadPortalSnapshot, savePortalSnap
 import { enqueuePortalMutation } from '../services/portalOfflineQueue';
 import { SUPPLIER_CAPABLE_ROLES, getSupplierAccess } from '../utils/supplierAccess';
 import { catalogItemOffer, groupBatchesByItem } from '../utils/supplierBatchExpiry';
+import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
 import SupplierCompanyWorkspace from '../components/SupplierCompanyWorkspace';
 import '../styles/supermartkera-portals.css';
 import '../styles/supplier-order-create.css';
@@ -1041,6 +1042,8 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
           is_available: item.is_available === true,
           status: item.is_available === true ? 'active' : 'unlisted',
           unit: item.unit || 'unit',
+          tax_rate: Number(item.tax_rate) || 18,
+          tax_included: item.tax_included !== false,
           season: 'year-round',
         };
       });
@@ -1165,9 +1168,8 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
         const displayItems = order.supplier_quote_status === 'accepted' || order.supplier_quote_status === 'not_requested'
           ? (order.items || [])
           : quoteItems.length ? quoteItems : (order.items || []);
-        const quoteSubtotal = quoteItems.reduce((sum, item) => sum + (Number(item.quantity || 0) * Number(item.unit_price || item.unitPrice || 0)), 0);
         const displayedAmount = ['submitted', 'changes_requested'].includes(order.supplier_quote_status)
-          ? quoteSubtotal * 1.18
+          ? calculateSupplierOrderTotals(quoteItems).total
           : (parseFloat(order.total_amount) || 0);
         const paidAmount = order.payment_status === 'paid'
           ? displayedAmount
@@ -2873,7 +2875,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
                           <ul className="mt-3 space-y-1 text-sm text-blue-900">
                             {order.fullOrder.supplier_quote_items.map((item, index) => (
                               <li key={`${item.product_id || item.product_name || 'quote'}-${index}`}>
-                                {item.product_name || item.name} × {item.quantity} · UGX {Number(item.unit_price || item.unitPrice || 0).toLocaleString()} each
+                                {item.product_name || item.name} × {item.quantity} · UGX {Number(item.unit_price || item.unitPrice || 0).toLocaleString()} each · {item.supplier_price_tax_included === false ? 'VAT added automatically' : 'VAT included'}
                                 {(item.barcode || item.batch_number || item.expiry_date) && <small className="ml-2 text-gray-500">
                                   {[item.barcode ? `Barcode ${item.barcode}` : null, item.batch_number ? `Batch ${item.batch_number}` : null, item.expiry_date ? `Expires ${item.expiry_date}` : null].filter(Boolean).join(' · ')}
                                 </small>}

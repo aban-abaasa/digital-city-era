@@ -1,7 +1,8 @@
-// Supplier prices are published as buyer-facing, tax-inclusive prices. Keep
-// those gross prices unchanged throughout the order flow and only extract the
-// VAT portion for reporting. Admin/manual buying prices keep the legacy
-// tax-added behavior unless their line explicitly says tax is included.
+// Supplier order totals always end at a buyer-facing, tax-inclusive total.
+// Supplier lines may be entered inclusive or exclusive; exclusive lines add
+// VAT once here, while already-gross lines stay unchanged. Admin/manual buying
+// prices keep the legacy tax-added behavior unless their line explicitly says
+// tax is included.
 
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 

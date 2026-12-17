@@ -204,16 +204,24 @@ const OrderItemsSelector = ({
   const priceFor = (product) => {
     if (pricingMode === 'supplier_price') {
       if (!supplierId) return 0;
-      return Number(supplierOfferFor(product)?.price_per_unit) || adminSupplyPriceFor(product);
+      const offer = supplierOfferFor(product);
+      const listedPrice = Number(offer?.price_per_unit) || 0;
+      return listedPrice > 0
+        ? supplierCatalogTaxForPrice(listedPrice, offer).totalPrice
+        : adminSupplyPriceFor(product);
     }
-    return adminSupplyPriceFor(product) || Number(supplierOfferFor(product)?.price_per_unit) || 0;
+    const adminPrice = adminSupplyPriceFor(product);
+    const offer = supplierOfferFor(product);
+    const listedPrice = Number(offer?.price_per_unit) || 0;
+    return adminPrice || (listedPrice > 0 ? supplierCatalogTaxForPrice(listedPrice, offer).totalPrice : 0);
   };
 
   const addSupplierCatalogItem = (catalogItem) => {
     const publishedSupplierPrice = Number(catalogItem.price_per_unit) || 0;
+    const buyerSupplierPrice = supplierCatalogTaxForPrice(publishedSupplierPrice, catalogItem).totalPrice;
     const unitPrice = pricingMode === 'admin_price'
       ? (Number(catalogItem.admin_buying_price) || publishedSupplierPrice)
-      : publishedSupplierPrice;
+      : buyerSupplierPrice;
     const requiresSupplierQuote = Boolean(supplierId) && publishedSupplierPrice <= 0;
     if (!unitPrice && !requiresSupplierQuote) {
       toast.warning('This supplier has not published a price for this item.');
@@ -243,6 +251,7 @@ const OrderItemsSelector = ({
       unit_price: unitPrice,
       buying_price: unitPrice,
       tax_rate: Number(catalogItem.tax_rate) || 18,
+      // The manager and inventory always receive the buyer-facing gross price.
       tax_included: pricingMode === 'supplier_price',
       price_source: pricingMode === 'supplier_price' ? 'supplier' : 'admin',
       requires_supplier_quote: requiresSupplierQuote,
@@ -478,6 +487,7 @@ const OrderItemsSelector = ({
       expiry_date: offer?.next_expiry_date || '',
       supplier_catalog_item_id: offer?.id || null,
       tax_rate: Number(offer?.tax_rate) || 18,
+      // `unit_price` is converted to the buyer-facing gross price above.
       tax_included: usesSupplierPrice,
       price_source: usesSupplierPrice ? 'supplier' : 'admin',
       buying_price: buyingPriceForProduct,
@@ -651,13 +661,9 @@ const OrderItemsSelector = ({
           <div className="ois-grid">
             {shownCatalog.map((item) => {
               const idx = rowIndexOfCatalog(item.id);
-              // Supplier catalog prices are buyer-facing gross prices in the
-              // purchase-order flow. Never add VAT again to the listed price.
-              const vat = supplierCatalogTaxForPrice(item.price_per_unit, { ...item, tax_included: true });
+              const vat = supplierCatalogTaxForPrice(item.price_per_unit, item);
               const vatNote = vat.taxRate > 0
-                ? vat.taxIncluded
-                  ? `VAT ${vat.taxRate}% included${vat.amount > 0 ? ` · ${formatCurrency(vat.taxAmount)}/${item.unit || 'unit'}` : ''}`
-                  : `VAT ${vat.taxRate}% added${vat.amount > 0 ? ` · buyer total ${formatCurrency(vat.totalPrice)}/${item.unit || 'unit'}` : ''}`
+                ? `VAT ${vat.taxRate}% included in buyer price${vat.amount > 0 ? ` · ${formatCurrency(vat.taxAmount)}/${item.unit || 'unit'}` : ''}`
                 : '';
               const batchNote = item.next_expiry_date ? `Batch ${item.next_batch_number || '—'} · Expires ${item.next_expiry_date}${item.expiry_discount_percent > 0 ? ` · −${item.expiry_discount_percent}%` : ''}` : '';
               return (
@@ -666,8 +672,8 @@ const OrderItemsSelector = ({
                   image={item.image_url}
                   name={item.name}
                   price={Number(item.price_per_unit) > 0 ? <>
-                    {item.expiry_discount_percent > 0 && <s className="ois-was">{formatCurrency(item.list_price)}</s>}
-                    {formatCurrency(item.price_per_unit)}<small> / {item.unit || 'unit'}</small>
+                    {item.expiry_discount_percent > 0 && <s className="ois-was">{formatCurrency(supplierCatalogTaxForPrice(item.list_price, item).totalPrice)}</s>}
+                    {formatCurrency(vat.totalPrice)}<small> / {item.unit || 'unit'}</small>
                   </> : 'Supplier quote needed'}
                   sub={[item.barcode ? `Barcode ${item.barcode}` : null, `Min ${item.min_order_qty || 1}`, item.admin_selling_price > 0 ? `Sell ${formatCurrency(item.admin_selling_price)}` : null].filter(Boolean).join(' · ')}
                   note={[batchNote, vatNote, Number(item.price_per_unit) > 0 ? '' : 'Add it to request a supplier price'].filter(Boolean).join(' · ') || null}

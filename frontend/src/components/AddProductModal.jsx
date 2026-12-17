@@ -1748,11 +1748,11 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
                     >
                       {!isSupplierMode && <option value="">Use store default ({storeTaxIncluded ? 'tax included' : 'tax added'})</option>}
                       <option value="true">{isSupplierMode ? 'VAT included in listed price (default)' : 'Tax included in this product price'}</option>
-                      <option value="false">{isSupplierMode ? 'Add VAT to the listed price' : 'Add tax to this product price'}</option>
+                      <option value="false">{isSupplierMode ? 'VAT added automatically to buyer price' : 'Add tax to this product price'}</option>
                     </select>
                     <p className="mt-1 text-xs text-gray-500">
                       {isSupplierMode
-                        ? 'Buyers see whether your listed price already includes VAT or whether VAT is added.'
+                        ? 'Choose how you enter the price. Buyers always see the final price with VAT included.'
                         : 'Choose a product-specific rule, or inherit the general setting from Store Settings.'}
                     </p>
                   </div>
