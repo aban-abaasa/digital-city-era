@@ -31,6 +31,16 @@ let state = {
   openCircuitCount: 0
 };
 
+// useSyncExternalStore requires getSnapshot() to return the same value until
+// the external store actually changes. Creating a new object on every read
+// makes React believe the store changed during its own consistency check and
+// can produce an infinite render loop (React error #185).
+let snapshot = null;
+
+function createSnapshot() {
+  return Object.freeze({ ...state, openCircuitCount: countOpenCircuits() });
+}
+
 const now = () => Date.now();
 
 function emit() {
@@ -44,7 +54,11 @@ function emit() {
 }
 
 function setState(patch) {
-  state = { ...state, ...patch };
+  const nextState = { ...state, ...patch };
+  const changed = Object.keys(nextState).some((key) => nextState[key] !== state[key]);
+  if (!changed) return;
+  state = nextState;
+  snapshot = createSnapshot();
   emit();
 }
 
@@ -223,7 +237,8 @@ export function setPendingOutboxCount(pendingOutboxCount, blockedOutboxCount = s
 }
 
 export function getResilienceSnapshot() {
-  return Object.freeze({ ...state, openCircuitCount: countOpenCircuits() });
+  if (!snapshot) snapshot = createSnapshot();
+  return snapshot;
 }
 
 export function getCircuitSnapshots() {
@@ -251,6 +266,7 @@ export function resetSupabaseResilienceForTests() {
     blockedOutboxCount: 0,
     openCircuitCount: 0
   };
+  snapshot = createSnapshot();
   emit();
 }
 

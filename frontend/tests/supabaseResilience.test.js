@@ -5,6 +5,7 @@ import {
   classifySupabaseError,
   classifySupabaseResponse,
   getSupabaseEndpointKey,
+  getResilienceSnapshot,
   recordSupabaseFailure,
   recordSupabaseSuccess,
   resetSupabaseResilienceForTests,
@@ -12,6 +13,10 @@ import {
 } from '../src/services/supabaseResilience.js';
 
 test.afterEach(() => resetSupabaseResilienceForTests());
+
+test('keeps the external-store snapshot stable between state changes', () => {
+  assert.strictEqual(getResilienceSnapshot(), getResilienceSnapshot());
+});
 
 test('classifies rate limits and gateway failures as transient degraded', () => {
   assert.equal(classifySupabaseResponse({ status: 429 }), RESILIENCE_CLASSIFICATION.TRANSIENT_DEGRADED);
