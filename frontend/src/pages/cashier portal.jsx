@@ -157,8 +157,14 @@ const CashierPortal = () => {
   // 🧾 RECEIPT & TRANSACTION HISTORY
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [receiptData, setReceiptData] = useState(null);
+  const [receiptDisplayMode, setReceiptDisplayMode] = useState('preview');
+  const receiptPromptTimerRef = useRef(null);
   const [savedReceipts, setSavedReceipts] = useState([]);
   const [selectedReceipt, setSelectedReceipt] = useState(null);
+
+  useEffect(() => () => {
+    if (receiptPromptTimerRef.current) window.clearTimeout(receiptPromptTimerRef.current);
+  }, []);
   
   // Load saved receipts from localStorage on mount
   useEffect(() => {
@@ -1941,6 +1947,42 @@ const CashierPortal = () => {
     setCashReceived('');
   };
 
+  // A cash sale should return the till to its normal state immediately. Keep
+  // the receipt available as a small action prompt instead of blocking the
+  // cashier with the full receipt preview.
+  const presentReceipt = (data, { compact = false, delay = 0 } = {}) => {
+    if (receiptPromptTimerRef.current) {
+      window.clearTimeout(receiptPromptTimerRef.current);
+      receiptPromptTimerRef.current = null;
+    }
+
+    setReceiptData(data);
+    setReceiptDisplayMode(compact ? 'prompt' : 'preview');
+
+    const show = () => setShowReceiptModal(true);
+    if (delay > 0) window.setTimeout(show, delay);
+    else show();
+
+    if (compact) {
+      receiptPromptTimerRef.current = window.setTimeout(() => {
+        setShowReceiptModal(false);
+        setReceiptData(null);
+        setReceiptDisplayMode('preview');
+        receiptPromptTimerRef.current = null;
+      }, 5000 + delay);
+    }
+  };
+
+  const dismissReceipt = () => {
+    if (receiptPromptTimerRef.current) {
+      window.clearTimeout(receiptPromptTimerRef.current);
+      receiptPromptTimerRef.current = null;
+    }
+    setShowReceiptModal(false);
+    setReceiptData(null);
+    setReceiptDisplayMode('preview');
+  };
+
   const processPayment = async (paymentMethodId) => {
     console.log('🔔 processPayment called with:', paymentMethodId);
 
@@ -2060,6 +2102,7 @@ const CashierPortal = () => {
     
     setPaymentProcessing(true);
     const paymentMethod = paymentMethods.find(pm => pm.id === paymentMethodId);
+    const isCashPayment = paymentMethodId === 'cash_ugx';
     
     try {
       const fee = 0;
@@ -2167,7 +2210,7 @@ const CashierPortal = () => {
           }
         }
 
-        setReceiptData({
+        presentReceipt({
           ...result,
           id: null,
           receiptNumber: `PENDING-${saleId}`,
@@ -2178,9 +2221,7 @@ const CashierPortal = () => {
           balanceDue: Math.max(0, currentTransaction.total - amountPaidNow),
           jobStatus: hasServiceItem ? jobStatus : null,
           pendingSync: true
-        });
-
-        setTimeout(() => setShowReceiptModal(true), 500);
+        }, { compact: isCashPayment });
       };
 
       // Set when the sale went to the queue (which also covers its stock update).
@@ -2207,7 +2248,7 @@ const CashierPortal = () => {
         const saveResult = await Promise.race([
           transactionService.saveTransaction(transactionPayload),
           new Promise((resolve) => setTimeout(
-            () => resolve({ success: false, error: 'Request timed out' }), 15000
+            () => resolve({ success: false, error: 'Request timed out' }), isCashPayment ? 5000 : 15000
           ))
         ]);
 
@@ -2222,7 +2263,7 @@ const CashierPortal = () => {
           // Set receipt data for display — an unpaid/partial sale renders
           // as an INVOICE (see Receipt.jsx / receiptGeneratorService.js),
           // a fully paid one renders as the usual RECEIPT.
-          setReceiptData({
+          presentReceipt({
             ...result,
             id: saveResult.transaction?.id,
             receiptNumber: savedReceiptNumber,
@@ -2232,7 +2273,7 @@ const CashierPortal = () => {
             paymentStatus: saveResult.paymentStatus,
             balanceDue: saveResult.balanceDue,
             jobStatus: hasServiceItem ? jobStatus : null
-          });
+          }, { compact: isCashPayment });
           
           // 💾 Save receipt to Supabase using receipt service
           const receiptData = {
@@ -2251,7 +2292,8 @@ const CashierPortal = () => {
 
           // Save to Supabase via receipt service
           try {
-            const receiptSaveResult = await receiptService.saveReceipt({
+            const receiptSaveResult = await Promise.race([
+              receiptService.saveReceipt({
               receiptNumber: savedReceiptNumber,
               transactionId: saveResult.transactionId || result.transactionId,
               cashierId: cashierProfile?.user_id || cashierProfile?.id,
@@ -2266,7 +2308,12 @@ const CashierPortal = () => {
               changeGiven: amountPaidNow > currentTransaction.total ? amountPaidNow - currentTransaction.total : 0,
               registerNumber: cashierProfile.register || 'POS-001',
               storeLocation: cashierProfile.location || 'Kampala Main Branch'
-            });
+              }),
+              new Promise((resolve) => setTimeout(
+                () => resolve({ success: false, error: 'Receipt history is saving in the background' }),
+                250
+              ))
+            ]);
             
             if (receiptSaveResult.success) {
               console.log('✅ Receipt saved to Supabase:', receiptSaveResult.receipt);
@@ -2288,9 +2335,6 @@ const CashierPortal = () => {
           }
           
           // Show receipt modal after a brief delay
-          setTimeout(() => {
-            setShowReceiptModal(true);
-          }, 500);
         } else if (isNetworkFailure(saveResult?.error)) {
           // Browser says online but the backend didn't answer: queue it.
           console.warn('⚠️ Backend unreachable, queueing sale:', saveResult?.error);
@@ -2303,13 +2347,13 @@ const CashierPortal = () => {
           savedReceiptNumber = `RCP-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
           console.warn('⚠️ Using fallback receipt number:', savedReceiptNumber);
           
-          setReceiptData({
+          presentReceipt({
             ...result,
             receiptNumber: savedReceiptNumber,
             transactionId: result.transactionId,
             amountPaid: amountPaidNow,
             changeGiven: amountPaidNow > currentTransaction.total ? amountPaidNow - currentTransaction.total : 0
-          });
+          }, { compact: isCashPayment });
           
           // 💾 Save fallback receipt to localStorage
           try {
@@ -2335,10 +2379,6 @@ const CashierPortal = () => {
             console.warn('⚠️ Could not save to localStorage:', storageError);
           }
           
-          setTimeout(() => {
-            setShowReceiptModal(true);
-          }, 500);
-          
           toast.warning('⚠️ Receipt saved locally - syncing with server...');
         }
       } catch (saveError) {
@@ -2351,13 +2391,13 @@ const CashierPortal = () => {
         // Fallback: Save to localStorage
         savedReceiptNumber = `RCP-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
         
-        setReceiptData({
+        presentReceipt({
           ...result,
           receiptNumber: savedReceiptNumber,
           transactionId: result.transactionId,
           amountPaid: amountPaidNow,
           changeGiven: amountPaidNow > currentTransaction.total ? amountPaidNow - currentTransaction.total : 0
-        });
+        }, { compact: isCashPayment });
         
         try {
           const existingReceipts = JSON.parse(localStorage.getItem('receipts') || '[]');
@@ -2382,10 +2422,6 @@ const CashierPortal = () => {
           console.warn('⚠️ Could not save to localStorage:', storageError);
         }
         
-        setTimeout(() => {
-          setShowReceiptModal(true);
-        }, 500);
-        
         toast.warning('⚠️ Receipt saved locally - will sync when online');
         }
       }
@@ -2393,7 +2429,8 @@ const CashierPortal = () => {
       // 🔥 Update stock in Supabase after successful payment (skipped when the
       // sale was queued — the queue replays the stock update with the sale).
       // See itemsForStockUpdate above for which lines are excluded and why.
-      if (!queuedInstead) try {
+      if (!queuedInstead) {
+        const updateStock = async () => { try {
         const stockUpdated = itemsForStockUpdate.length === 0
           ? true
           : await inventoryService.adjustStockAfterSale(itemsForStockUpdate, saleId);
@@ -2412,10 +2449,14 @@ const CashierPortal = () => {
       } catch (stockError) {
         console.error('❌ Error updating stock:', stockError);
         toast.warning('⚠️ Payment successful but stock update failed.');
+        }
+        };
+        if (isCashPayment) void updateStock();
+        else await updateStock();
       }
       
       // Clear transaction after successful payment
-      setTimeout(() => {
+      const clearCompletedSale = () => {
         setCurrentTransaction({
           items: [],
           subtotal: 0,
@@ -2429,7 +2470,9 @@ const CashierPortal = () => {
         setPaymentResult(null);
         setBillLater(false);
         setJobStatus('pending');
-      }, 3000);
+      };
+      if (isCashPayment) clearCompletedSale();
+      else setTimeout(clearCompletedSale, 3000);
       
     } catch (error) {
       setPaymentResult({
@@ -4260,28 +4303,31 @@ const CashierPortal = () => {
       {/* Payment Modal - classic: the total in serif type, one slim row per way to pay. z-[70]: above the phone's bottom
           tab bar (z-[60]), which used to cover the Cancel button. */}
       {paymentModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[70] p-3">
-          <div className="classic-card bg-white p-5 sm:p-6 max-w-md w-full max-h-[92vh] overflow-y-auto shadow-2xl">
-            <p className="classic-eyebrow">Take payment</p>
-            <p className="font-classic-display text-4xl font-bold text-gray-900 leading-tight tabular-nums">{formatUGX(currentTransaction.total)}</p>
-            <div className="gold-rule my-4" />
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#12251f]/45 p-3 backdrop-blur-[2px]">
+          <div className="w-full max-w-md overflow-y-auto rounded-2xl border border-[#d8ccb4] bg-[#fbfaf6] p-4 shadow-[0_24px_70px_rgba(12,30,25,0.28)] sm:p-5">
+            <div className="flex items-start justify-between gap-4 border-b border-[#e3dac3] pb-4">
+              <div>
+                <p className="classic-eyebrow">Point of sale</p>
+                <h2 className="font-serif text-2xl font-bold leading-tight text-[#173d32]">Choose Payment Method</h2>
+              </div>
+              <div className="text-right">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#7b817c]">Total due</p>
+                <p className="font-serif text-2xl font-bold tabular-nums text-[#173d32]">{formatUGX(currentTransaction.total)}</p>
+              </div>
+            </div>
 
             {!paymentProcessing && !paymentResult && (
-              <div className="space-y-2.5">
+              <div className="mt-4 space-y-2">
                 {paymentMethods.map((method) => (
                   <button
                     key={method.id}
                     onClick={() => processPayment(method.id)}
-                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left transition-shadow ${
-                      method.primary
-                        ? 'text-white bg-gradient-to-r from-[#1e1b4b] to-[#3730a3] ring-1 ring-[#e6c980]/50 hover:shadow-[0_10px_22px_-12px_rgba(30,27,75,0.7)]'
-                        : 'text-gray-900 bg-white border border-[#c4a052]/40 hover:border-[#c4a052] hover:bg-gray-50'
-                    }`}
+                    className="group flex w-full items-center gap-3 rounded-xl border border-[#d8ccb4] bg-white px-3 py-3 text-left transition-colors hover:border-[#173d32] hover:bg-[#f3ecd8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8a85c] focus-visible:ring-offset-1"
                   >
-                    <span className="text-2xl shrink-0" aria-hidden="true">{method.icon}</span>
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#eef2ec] text-xl" aria-hidden="true">{method.icon}</span>
                     <span className="flex-1 min-w-0">
-                      <span className="block font-semibold">{method.name}</span>
-                      <span className={`block text-xs ${method.primary ? 'text-white/75' : 'text-gray-500'}`}>{method.description}</span>
+                      <span className="block font-semibold text-[#173d32]">{method.name}</span>
+                      <span className="block text-xs text-[#68736d]">{method.description}</span>
                     </span>
                     {method.fee > 0 && (
                       <span className="shrink-0 text-right text-xs">
@@ -4289,17 +4335,17 @@ const CashierPortal = () => {
                         <span className="block">{formatUGX(currentTransaction.total * method.fee)}</span>
                       </span>
                     )}
-                    <FiChevronRight className="shrink-0 opacity-60" aria-hidden="true" />
+                    <FiChevronRight className="shrink-0 text-[#9a8a60] transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
                   </button>
                 ))}
               </div>
             )}
 
             {paymentProcessing && (
-              <div className="text-center py-8">
-                <div className="animate-spin rounded-full h-14 w-14 border-b-2 border-[#c4a052] mx-auto mb-4"></div>
-                <p className="text-gray-700">Processing payment...</p>
-                <p className="text-sm text-gray-500 mt-1">Please wait</p>
+              <div className="py-10 text-center">
+                <div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-2 border-[#d8ccb4] border-t-[#173d32]"></div>
+                <p className="font-semibold text-[#173d32]">Processing payment…</p>
+                <p className="mt-1 text-xs text-[#68736d]">The till will be ready shortly.</p>
               </div>
             )}
 
@@ -4329,7 +4375,7 @@ const CashierPortal = () => {
                         setPaymentResult(null);
                         setPaymentProcessing(false);
                       }}
-                      className="w-full px-4 py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-[#1e1b4b] to-[#3730a3] ring-1 ring-[#e6c980]/50"
+                      className="w-full rounded-xl bg-[#173d32] px-4 py-3 font-semibold text-white hover:bg-[#10291f]"
                     >
                       Try again
                     </button>
@@ -4341,7 +4387,7 @@ const CashierPortal = () => {
             {!paymentProcessing && !paymentResult && (
               <button
                 onClick={() => setPaymentModal(false)}
-                className="w-full mt-3 py-2.5 rounded-xl text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors"
+                className="mt-4 w-full rounded-xl border border-[#d8ccb4] bg-white py-2.5 text-sm font-semibold text-[#56615f] transition-colors hover:bg-[#f3ecd8] hover:text-[#173d32]"
               >
                 Cancel
               </button>
@@ -4422,7 +4468,12 @@ const CashierPortal = () => {
           transaction={{}}
           receiptData={receiptData}
           supermarketBranding={branding}
+          compact={receiptDisplayMode === 'prompt'}
           onClose={() => {
+            if (receiptDisplayMode === 'prompt') {
+              dismissReceipt();
+              return;
+            }
             setShowReceiptModal(false);
             // A waiting sale's receipt: leave the customer being served (basket, cash, payment screen) alone.
             if (receiptData?.parked) {

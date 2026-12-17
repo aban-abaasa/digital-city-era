@@ -39,8 +39,8 @@ const Section = ({ id, title, meta, open, onToggle, children }) => (
   </section>
 );
 
-const Receipt = ({ transaction, receiptData, onClose, supermarketBranding }) => {
-  useBackLayer(true, onClose);
+const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compact = false }) => {
+  useBackLayer(!compact, onClose);
   const loadedBranding = useSupermarketBranding();
 
   // Use branding or fallback to defaults
@@ -360,8 +360,63 @@ ${branding?.publicWebsiteUrl || ''}
     }
   };
 
+  const handleShare = () => {
+    if (canNativeShare) {
+      handleNativeShare();
+      return;
+    }
+    handleWhatsApp();
+  };
+
   return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-[#10251f]/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+    <>
+      {compact && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-[80] mx-auto max-w-md rounded-2xl border border-[#d9b66e] bg-[#fbfaf6] p-3 shadow-[0_18px_50px_rgba(12,30,25,0.28)] sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[23rem]"
+        >
+          <div className="flex items-center gap-3">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#173d32] text-lg text-white" aria-hidden="true">
+              ✓
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="font-serif text-base font-bold text-[#173d32]">Sale complete</p>
+              <p className="truncate text-xs text-[#56615f]">Receipt {receiptData.receiptNumber} · Choose an action</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Dismiss receipt actions"
+              className="rounded-full p-1.5 text-[#56615f] hover:bg-[#f3ecd8]"
+            >
+              <FiX className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => { handlePrint(); onClose(); }}
+              disabled={isPrinting}
+              className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-[#173d32] px-3 py-2 text-sm font-semibold text-white hover:bg-[#10291f] disabled:cursor-wait disabled:opacity-60"
+            >
+              <FiPrinter className="h-4 w-4" />
+              {isPrinting ? 'Printing…' : 'Print receipt'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { handleShare(); onClose(); }}
+              className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[#d2c5a3] bg-white px-3 py-2 text-sm font-semibold text-[#173d32] hover:bg-[#f3ecd8]"
+            >
+              <FiShare2 className="h-4 w-4" />
+              Share receipt
+            </button>
+          </div>
+          <p className="mt-2 text-center text-[11px] text-[#7b817c]">This message closes automatically in 5 seconds.</p>
+        </div>
+      )}
+
+    <div className={`fixed inset-0 z-[70] flex items-end justify-center bg-[#10251f]/70 p-0 backdrop-blur-sm sm:items-center sm:p-4 ${compact ? 'pointer-events-none opacity-0' : ''}`} aria-hidden={compact || undefined}>
       <div role="dialog" aria-modal="true" aria-label={`${docLabel} ${receiptData.receiptNumber}`} className="flex max-h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[1.75rem] border border-[#e8dfcc] bg-[#fbfaf6] shadow-[0_24px_80px_rgba(12,30,25,0.35)] sm:rounded-[1.75rem]">
 
         {/* Header */}
@@ -607,6 +662,7 @@ ${branding?.publicWebsiteUrl || ''}
         </div>
       </div>
     </div>
+    </>
   );
 };
 
