@@ -141,12 +141,18 @@ const CashierPortal = () => {
   // 🧾 RECEIPT & TRANSACTION HISTORY
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [receiptData, setReceiptData] = useState(null);
+  const [receiptDisplayMode, setReceiptDisplayMode] = useState('preview');
+  const receiptPromptTimerRef = useRef(null);
   const [receiptAccessGranted, setReceiptAccessGranted] = useState(false);
   const [showReceiptPinModal, setShowReceiptPinModal] = useState(false);
   const [receiptPin, setReceiptPin] = useState('');
   const [receiptPinError, setReceiptPinError] = useState('');
   const [receiptPinBusy, setReceiptPinBusy] = useState(false);
   const [receiptPinConfigured, setReceiptPinConfigured] = useState(null);
+
+  useEffect(() => () => {
+    if (receiptPromptTimerRef.current) window.clearTimeout(receiptPromptTimerRef.current);
+  }, []);
   
   // � CASHIER ORDERS & TILL SUPPLIES
   const [showOrderModal, setShowOrderModal] = useState(false);
@@ -1947,6 +1953,55 @@ const CashierPortal = () => {
     setCashReceived('');
   };
 
+  const presentReceipt = (data, { compact = false, delay = 0 } = {}) => {
+    if (receiptPromptTimerRef.current) {
+      window.clearTimeout(receiptPromptTimerRef.current);
+      receiptPromptTimerRef.current = null;
+    }
+
+    setReceiptData(data);
+    setReceiptDisplayMode(compact ? 'prompt' : 'preview');
+
+    const show = () => setShowReceiptModal(true);
+    if (delay > 0) window.setTimeout(show, delay);
+    else show();
+
+    if (compact) {
+      receiptPromptTimerRef.current = window.setTimeout(() => {
+        setShowReceiptModal(false);
+        setReceiptData(null);
+        setReceiptDisplayMode('preview');
+        receiptPromptTimerRef.current = null;
+      }, 5000 + delay);
+    }
+  };
+
+  const dismissReceipt = () => {
+    if (receiptPromptTimerRef.current) {
+      window.clearTimeout(receiptPromptTimerRef.current);
+      receiptPromptTimerRef.current = null;
+    }
+    setShowReceiptModal(false);
+    setReceiptData(null);
+    setReceiptDisplayMode('preview');
+  };
+
+  const clearCompletedSale = () => {
+    setCurrentTransaction({
+      items: [],
+      subtotal: 0,
+      tax: 0,
+      total: 0,
+      paymentMethod: null,
+      customer: null
+    });
+    setCashReceived('');
+    setPaymentModal(false);
+    setPaymentResult(null);
+    setBillLater(false);
+    setJobStatus('pending');
+  };
+
   const processPayment = async (paymentMethodId) => {
     if (supabaseConfig.localBusinessServer) {
       if (paymentMethodId !== 'cash_ugx') {
@@ -2041,7 +2096,7 @@ const CashierPortal = () => {
         };
 
         setPaymentResult(completedSale);
-        setReceiptData(completedSale);
+        presentReceipt(completedSale, { compact: true });
         const soldByProduct = new Map();
         items.forEach((item) => {
           const productId = String(item.id || item.product_id || '');
@@ -2055,13 +2110,7 @@ const CashierPortal = () => {
           return { ...product, stock, available_stock: Math.max(0, stock - reserved) };
         }));
         localSaleAttemptIdRef.current = null;
-        // Close the checkout dialog before mounting the receipt. Keeping both
-        // fixed overlays alive briefly caused the first sale receipt to print
-        // through the stacked modal layout; My Receipts prints without that
-        // extra checkout layer.
-        setPaymentModal(false);
-        setPaymentResult(null);
-        setTimeout(() => setShowReceiptModal(true), 250);
+        clearCompletedSale();
         toast.success(`Cash sale saved on this server. Receipt: ${savedSale.receiptNumber}`);
         loadProductsFromSupabase();
       } catch (error) {
@@ -2264,7 +2313,7 @@ const CashierPortal = () => {
           }
         }
 
-        setReceiptData({
+        presentReceipt({
           ...result,
           id: null,
           receiptNumber: `PENDING-${saleId}`,
@@ -2275,9 +2324,7 @@ const CashierPortal = () => {
           balanceDue: Math.max(0, currentTransaction.total - amountPaidNow),
           jobStatus: hasServiceItem ? jobStatus : null,
           pendingSync: true
-        });
-
-        setTimeout(() => setShowReceiptModal(true), 500);
+        }, { compact: true });
         toast.success('📴 Sale recorded on this device — will sync automatically when the connection is back.');
       };
 
@@ -2293,6 +2340,7 @@ const CashierPortal = () => {
         // Supabase), no server-side stock deduction yet, both happen for real
         // at sync time.
         await recordSaleOffline();
+        queuedInstead = true;
       } else {
         // 🔥 Save transaction to database
         try {
@@ -2303,7 +2351,7 @@ const CashierPortal = () => {
           const saveResult = await Promise.race([
             transactionService.saveTransaction(transactionPayload),
             new Promise((resolve) => setTimeout(
-              () => resolve({ success: false, error: 'Request timed out' }), 15000
+              () => resolve({ success: false, error: 'Request timed out' }), paymentMethodId === 'cash_ugx' ? 5000 : 15000
             ))
           ]);
 
@@ -2313,7 +2361,7 @@ const CashierPortal = () => {
             // Set receipt data for display — an unpaid/partial sale renders
             // as an INVOICE (see Receipt.jsx / receiptGeneratorService.js),
             // a fully paid one renders as the usual RECEIPT.
-            setReceiptData({
+            presentReceipt({
               ...result,
               id: saveResult.transaction?.id,
               receiptNumber: saveResult.receiptNumber,
@@ -2323,12 +2371,7 @@ const CashierPortal = () => {
               paymentStatus: saveResult.paymentStatus,
               balanceDue: saveResult.balanceDue,
               jobStatus: hasServiceItem ? jobStatus : null
-            });
-
-            // Show receipt modal after a brief delay
-            setTimeout(() => {
-              setShowReceiptModal(true);
-            }, 500);
+            }, { compact: paymentMethodId === 'cash_ugx' });
 
             toast.success(
               saveResult.paymentStatus === 'paid'
@@ -2356,6 +2399,8 @@ const CashierPortal = () => {
           }
         }
 
+        if (paymentMethodId === 'cash_ugx') clearCompletedSale();
+
         // 🔥 Update stock in Supabase after successful payment
         if (!queuedInstead) try {
           const stockUpdated = itemsForStockUpdate.length === 0
@@ -2379,21 +2424,10 @@ const CashierPortal = () => {
         }
       }
 
-      // Clear transaction after successful payment
-      setTimeout(() => {
-        setCurrentTransaction({
-          items: [],
-          subtotal: 0,
-          tax: 0,
-          total: 0,
-          paymentMethod: null,
-          customer: null
-        });
-        setPaymentModal(false);
-        setPaymentResult(null);
-        setBillLater(false);
-        setJobStatus('pending');
-      }, 3000);
+      // Cashiers should be ready for the next customer immediately. The
+      // stock refresh above may continue without keeping the payment screen open.
+      if (paymentMethodId === 'cash_ugx') clearCompletedSale();
+      else setTimeout(clearCompletedSale, 3000);
       
     } catch (error) {
       setPaymentResult({
@@ -4291,37 +4325,33 @@ const CashierPortal = () => {
 
       {/* Payment Modal */}
       {paymentModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-8 max-w-md w-full mx-4 shadow-2xl">
-            <div className="text-center mb-6">
-              <h3 className="text-2xl font-bold text-gray-900 mb-2">💳 Choose Payment Method</h3>
-              <p className="text-gray-600">Total: {formatUGX(currentTransaction.total)}</p>
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#12251f]/45 p-3 backdrop-blur-[2px]">
+          <div className="w-full max-w-md overflow-y-auto rounded-2xl border border-[#d8ccb4] bg-[#fbfaf6] p-4 shadow-[0_24px_70px_rgba(12,30,25,0.28)] sm:p-5">
+            <div className="flex items-start justify-between gap-4 border-b border-[#e3dac3] pb-4">
+              <h3 className="font-serif text-2xl font-bold leading-tight text-[#173d32]">Choose Payment Method</h3>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#7b817c]">Total due: <span className="font-serif text-2xl normal-case tracking-normal text-[#173d32]">{formatUGX(currentTransaction.total)}</span></p>
             </div>
 
             {!paymentProcessing && !paymentResult && (
-              <div className="space-y-3">
+              <div className="mt-4 space-y-2">
                 {paymentMethods
                   .filter((method) => !supabaseConfig.localBusinessServer || method.id === 'cash_ugx')
                   .map((method) => (
                   <button
                     key={method.id}
                     onClick={() => processPayment(method.id)}
-                    className={`w-full p-4 rounded-xl font-semibold transition-all duration-200 ${
-                      supabaseConfig.localBusinessServer
-                        ? 'border border-[#c4a052]/40 bg-[#1e1b4b] text-white shadow-sm hover:bg-[#312e81]'
-                        : `text-white ${method.color}`
-                    }`}
+                    className="group flex w-full items-center gap-3 rounded-xl border border-[#d8ccb4] bg-white px-3 py-3 text-left font-semibold transition-colors hover:border-[#173d32] hover:bg-[#f3ecd8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8a85c] focus-visible:ring-offset-1"
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center space-x-3">
-                        <span className="text-2xl">{method.icon}</span>
+                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#eef2ec] text-xl" aria-hidden="true">{method.icon}</span>
                         <div className="text-left">
-                          <div className="font-semibold">{method.name}</div>
-                          <div className="text-sm opacity-90">{method.description}</div>
+                          <div className="font-semibold text-[#173d32]">{method.name}</div>
+                          <div className="text-xs text-[#68736d]">{method.description}</div>
                         </div>
                       </div>
                       {method.fee > 0 && (
-                        <div className="text-right text-sm">
+                        <div className="text-right text-xs text-[#68736d]">
                           <div>Fee: {(method.fee * 100).toFixed(1)}%</div>
                           <div>{formatUGX(currentTransaction.total * method.fee)}</div>
                         </div>
@@ -4333,10 +4363,10 @@ const CashierPortal = () => {
             )}
 
             {paymentProcessing && (
-              <div className="text-center py-8">
-                <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-yellow-600 mx-auto mb-4"></div>
-                <p className="text-gray-600">Processing payment...</p>
-                <p className="text-sm text-gray-500 mt-2">Please wait while we process your transaction</p>
+              <div className="py-10 text-center">
+                <div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-2 border-[#d8ccb4] border-t-[#173d32]"></div>
+                <p className="font-semibold text-[#173d32]">Processing payment…</p>
+                <p className="mt-1 text-xs text-[#68736d]">The till will be ready shortly.</p>
               </div>
             )}
 
@@ -4366,7 +4396,7 @@ const CashierPortal = () => {
                         setPaymentResult(null);
                         setPaymentProcessing(false);
                       }}
-                      className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-all duration-300"
+                      className="w-full rounded-xl bg-[#173d32] px-4 py-3 font-semibold text-white hover:bg-[#10291f]"
                     >
                       Try Again
                     </button>
@@ -4378,7 +4408,7 @@ const CashierPortal = () => {
             {!paymentProcessing && !paymentResult && (
               <button
                 onClick={() => setPaymentModal(false)}
-                className="w-full mt-4 bg-gray-500 text-white py-3 rounded-lg hover:bg-gray-600 transition-all duration-300"
+                className="mt-4 w-full rounded-xl border border-[#d8ccb4] bg-white py-2.5 text-sm font-semibold text-[#56615f] transition-colors hover:bg-[#f3ecd8] hover:text-[#173d32]"
               >
                 Cancel
               </button>
@@ -4459,7 +4489,12 @@ const CashierPortal = () => {
           transaction={{}}
           receiptData={receiptData}
           supermarketBranding={branding}
+          compact={receiptDisplayMode === 'prompt'}
           onClose={() => {
+            if (receiptDisplayMode === 'prompt') {
+              dismissReceipt();
+              return;
+            }
             setShowReceiptModal(false);
             setReceiptData(null);
             
