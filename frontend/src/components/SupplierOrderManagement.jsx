@@ -27,7 +27,7 @@ import OrderItemsSelector from './OrderItemsSelector';
 import '../styles/supplier-order-create.css';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { findStoreProductForOrderItem, createStoreProductForOrderItem, orderItemBarcode } from '../utils/orderItemMatching';
-import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
+import { calculateSupplierOrderTotals, lineTaxIncluded, lineTaxRate } from '../utils/supplierOrderPricing';
 
 // Older purchase orders may have a default 0 in *_ugx while total_amount or
 // amount_paid contains the real value. Prefer the first populated amount so
@@ -69,6 +69,38 @@ const getOrderItems = (items) => {
     }
   }
   return [];
+};
+
+const roundOrderMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+
+const getOrderItemPricing = (item, defaultTaxRate = 18) => {
+  const quantity = Number(item?.quantity ?? item?.qty ?? 0) || 0;
+  const unitPrice = Number(item?.unit_price ?? item?.unitPrice ?? item?.price ?? 0) || 0;
+  const rate = lineTaxRate(item, defaultTaxRate);
+  const taxIncluded = lineTaxIncluded(item);
+  const buyerPrice = quantity * unitPrice;
+  const taxAmount = taxIncluded
+    ? buyerPrice - (buyerPrice / (1 + rate / 100))
+    : buyerPrice * rate / 100;
+  const subtotal = taxIncluded ? buyerPrice - taxAmount : buyerPrice;
+  const listedPrice = item?.supplier_listed_unit_price == null
+    ? null
+    : Number(item.supplier_listed_unit_price);
+  const supplierPriceTaxIncluded = item?.supplier_price_tax_included !== undefined
+    ? item.supplier_price_tax_included === true || item.supplier_price_tax_included === 'true'
+    : taxIncluded;
+
+  return {
+    quantity,
+    unitPrice: roundOrderMoney(unitPrice),
+    listedPrice: Number.isFinite(listedPrice) ? roundOrderMoney(listedPrice) : null,
+    rate,
+    taxIncluded,
+    supplierPriceTaxIncluded,
+    subtotal: roundOrderMoney(subtotal),
+    taxAmount: roundOrderMoney(taxAmount),
+    lineTotal: roundOrderMoney(taxIncluded ? buyerPrice : buyerPrice + taxAmount),
+  };
 };
 
 const getSupabaseErrorMessage = (error) => {
@@ -1935,26 +1967,57 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
                   )}
 
                   {/* Items Summary */}
-                  {order.items && Array.isArray(order.items) && order.items.length > 0 && (
+                  {getOrderItems(order.items).length > 0 && (() => {
+                    const orderItems = getOrderItems(order.items);
+                    const itemTotals = calculateSupplierOrderTotals(orderItems, order.tax_rate ?? 18);
+                    const displayedTotal = getOrderTotal(order) || itemTotals.total;
+                    return (
                     <div className="so-order-products">
-                      <h5>Products ({order.items.length})</h5>
+                      <div className="so-order-products-heading">
+                        <div>
+                          <h5>Products ({orderItems.length})</h5>
+                          <p>Item prices and VAT breakdown</p>
+                        </div>
+                        <span>{itemTotals.totalUnits} units</span>
+                      </div>
                       <ul className="so-order-products-list">
-                        {order.items.map((item, idx) => (
+                        {orderItems.map((item, idx) => (
                           <li key={idx} className="so-order-product-row">
                             <div className="min-w-0">
                               <span className="block text-gray-700">{item.product_name || item.productName || item.name} × {item.quantity}</span>
                               {(item.barcode || item.batch_number || item.expiry_date) && <small className="block text-xs text-gray-500">
                                 {[item.barcode ? `Barcode ${item.barcode}` : null, item.batch_number ? `Batch ${item.batch_number}` : null, item.expiry_date ? `Expires ${item.expiry_date}` : null].filter(Boolean).join(' · ')}
                               </small>}
+                              {(() => {
+                                const pricing = getOrderItemPricing(item, order.tax_rate ?? 18);
+                                return (
+                                  <>
+                                    <div className="so-order-product-price-grid">
+                                      <span><small>Unit price</small><b>{formatUGX(pricing.unitPrice)}</b></span>
+                                      <span><small>VAT {pricing.rate}%</small><b>{formatUGX(pricing.taxAmount)}</b></span>
+                                      <span><small>Line total</small><b>{formatUGX(pricing.lineTotal)}</b></span>
+                                    </div>
+                                    <div className="so-order-product-tax-note">
+                                      <span>{pricing.taxIncluded ? 'VAT included in buyer price' : 'VAT added to buyer price'}</span>
+                                      {pricing.listedPrice != null && (
+                                        <span>Supplier entered {formatUGX(pricing.listedPrice)} {pricing.supplierPriceTaxIncluded ? 'including VAT' : 'before VAT'}</span>
+                                      )}
+                                    </div>
+                                  </>
+                                );
+                              })()}
                             </div>
-                            <span className="font-semibold text-gray-900">
-                              {formatUGX((item.unit_price || item.unitPrice) * item.quantity)}
-                            </span>
                           </li>
                         ))}
                       </ul>
+                      <div className="so-order-price-summary">
+                        <span><small>Subtotal before VAT</small><b>{formatUGX(itemTotals.subtotal)}</b></span>
+                        <span><small>VAT ({Number(order.tax_rate ?? 18)}%)</small><b>{formatUGX(itemTotals.tax)}</b></span>
+                        <span className="is-total"><small>Buyer total</small><b>{formatUGX(displayedTotal)}</b></span>
+                      </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Notes */}
                   {order.notes && (

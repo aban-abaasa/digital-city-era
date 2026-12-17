@@ -1875,6 +1875,21 @@
 .so-page .supplier-order-summary-end { align-items: flex-start; padding-top: 0.18rem; }
 .so-page .supplier-order-money { width: 7.8rem; }
 .so-page .supplier-order-summary:hover { background: var(--sorders-soft) !important; }
+.so-page .so-order-products-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.45rem; }
+.so-page .so-order-products-heading h5 { margin: 0; }
+.so-page .so-order-products-heading p { margin: 0.16rem 0 0; color: var(--sorders-muted); font-size: 0.64rem; }
+.so-page .so-order-products-heading > span { flex: none; color: var(--sorders-muted); font-size: 0.64rem; font-weight: 800; }
+.so-page .so-order-product-row { align-items: flex-start; padding: 0.6rem 0; }
+.so-page .so-order-product-price-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; margin-top: 0.5rem; padding-top: 0.45rem; border-top: 1px solid var(--sorders-line); }
+.so-page .so-order-product-price-grid span { display: flex; min-width: 0; flex-direction: column; gap: 0.12rem; }
+.so-page .so-order-product-price-grid small, .so-page .so-order-price-summary small { color: var(--sorders-muted); font-size: 0.57rem; font-weight: 800; line-height: 1.1; text-transform: uppercase; }
+.so-page .so-order-product-price-grid b { color: var(--sorders-text); font-size: 0.7rem; line-height: 1.2; overflow-wrap: anywhere; }
+.so-page .so-order-product-tax-note { display: flex; flex-wrap: wrap; gap: 0.2rem 0.65rem; margin-top: 0.35rem; color: #8a6d1f; font-size: 0.62rem; font-weight: 700; line-height: 1.25; }
+.so-page .so-order-price-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.45rem; padding-top: 0.65rem; border-top: 1px solid var(--sorders-line); }
+.so-page .so-order-price-summary span { display: flex; min-width: 0; flex-direction: column; gap: 0.14rem; }
+.so-page .so-order-price-summary b { color: var(--sorders-text); font-size: 0.72rem; line-height: 1.15; overflow-wrap: anywhere; }
+.so-page .so-order-price-summary .is-total { padding-left: 0.5rem; border-left: 2px solid #c4a052; }
+[data-theme="dark"] .so-page .so-order-product-tax-note { color: #f5dfa0; }
 [data-theme="dark"] .so-page .so-order { box-shadow: 0 0.55rem 1.35rem rgba(0, 0, 0, 0.24); }
 [data-theme="dark"] .supplier-order-avatar { color: #f5dfa0; }
 [data-theme="dark"] .supplier-order-supplier-name { color: #f3f7f2; }
@@ -1890,6 +1905,9 @@
   .supplier-order-kicker { font-size: 0.5rem; }
   .so-page .supplier-order-money { width: 7rem; }
   .so-page .supplier-order-money b { font-size: 0.61rem; }
+  .so-page .so-order-product-price-grid { gap: 0.3rem; }
+  .so-page .so-order-product-price-grid b, .so-page .so-order-price-summary b { font-size: 0.64rem; }
+  .so-page .so-order-product-tax-note { font-size: 0.59rem; }
 }
 
 /* Supplier order tab: full-width page content, compact rows, and space for the
