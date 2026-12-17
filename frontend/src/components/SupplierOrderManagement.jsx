@@ -27,6 +27,7 @@ import OrderItemsSelector from './OrderItemsSelector';
 import '../styles/supplier-order-create.css';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { findStoreProductForOrderItem, createStoreProductForOrderItem, orderItemBarcode } from '../utils/orderItemMatching';
+import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
 
 // Older purchase orders may have a default 0 in *_ugx while total_amount or
 // amount_paid contains the real value. Prefer the first populated amount so
@@ -2395,13 +2396,7 @@ const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, 
   };
 
   const calculateTotal = () => {
-    const subtotal = orderItems.reduce((sum, item) => sum + item.total, 0);
-    const tax = subtotal * 0.18; // 18% VAT
-    return {
-      subtotal,
-      tax,
-      total: subtotal + tax
-    };
+    return calculateSupplierOrderTotals(orderItems);
   };
 
   const setTotals = (newTotals) => {

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FiPlus, FiTrash2, FiPackage } from 'react-icons/fi';
+import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
 
 const toLine = (item = {}) => ({
   product_id: Object.prototype.hasOwnProperty.call(item, 'product_id') ? item.product_id : (item.id || null),
@@ -14,6 +15,9 @@ const toLine = (item = {}) => ({
   supplier_catalog_item_name: item.supplier_catalog_item_name || '',
   quantity: Number(item.quantity ?? item.qty ?? 1),
   unit_price: Number(item.unit_price ?? item.unitPrice ?? item.price ?? 0),
+  tax_rate: Number(item.tax_rate) || 18,
+  tax_included: true,
+  price_source: 'supplier',
 });
 
 const PurchaseOrderQuoteEditor = ({
@@ -38,9 +42,8 @@ const PurchaseOrderQuoteEditor = ({
     () => supplierInventory.length ? supplierInventory.filter((item) => item?.supplier_catalog_item_id) : supplierCatalogItems,
     [supplierInventory, supplierCatalogItems]
   );
-  const subtotal = items.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unit_price) || 0), 0);
-  const tax = subtotal * Number(taxRate || 0) / 100;
-  const total = subtotal + tax;
+  const totals = calculateSupplierOrderTotals(items, taxRate);
+  const { subtotal, tax, total } = totals;
   const isManager = mode === 'manager';
 
   const updateItem = (index, field, value) => {
@@ -133,6 +136,9 @@ const PurchaseOrderQuoteEditor = ({
       supplier_catalog_item_name: item.supplier_catalog_item_name || '',
       quantity: Number(item.quantity),
       unit_price: Number(item.unit_price),
+      tax_rate: Number(item.tax_rate) || Number(taxRate) || 18,
+      tax_included: true,
+      price_source: 'supplier',
     }));
     if (!normalized.length) {
       setError('Add at least one product to the proposal.');
@@ -154,8 +160,8 @@ const PurchaseOrderQuoteEditor = ({
           <h3 className="font-bold text-gray-900">{isManager ? 'Review supplier proposal' : 'Prepare your supply proposal'}</h3>
           <p className="mt-1 text-sm text-gray-600">
             {isManager
-              ? 'Adjust the products, quantities, and prices. Approving this list sets the order total and unlocks admin payment approval.'
-              : 'Review the requested products and quantities. Admin supply prices are prefilled when available; set or revise each price before sending your proposal.'}
+              ? 'Adjust the products, quantities, and prices. Supplier prices include VAT, so approval keeps the quoted prices as the final order total.'
+              : 'Review the requested products and quantities. Prices you submit include VAT; admin supply prices are prefilled when available.'}
           </p>
         </div>
       </div>
@@ -238,7 +244,7 @@ const PurchaseOrderQuoteEditor = ({
 
       <div className="mt-4 rounded-lg bg-gray-50 p-3 text-sm">
         <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>UGX {subtotal.toLocaleString()}</span></div>
-        <div className="mt-1 flex justify-between text-gray-600"><span>Tax ({Number(taxRate || 0)}%)</span><span>UGX {tax.toLocaleString()}</span></div>
+        <div className="mt-1 flex justify-between text-gray-600"><span>VAT included ({Number(taxRate || 0)}%)</span><span>UGX {tax.toLocaleString()}</span></div>
         <div className="mt-2 flex justify-between border-t border-gray-200 pt-2 font-bold text-gray-900"><span>Proposed total</span><span>UGX {total.toLocaleString()}</span></div>
       </div>
 

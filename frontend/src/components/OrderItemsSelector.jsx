@@ -14,6 +14,7 @@ import { toast } from 'react-toastify';
 import { supabase } from '../services/supabase';
 import { catalogItemOffer, groupBatchesByItem } from '../utils/supplierBatchExpiry';
 import { supplierCatalogTaxForPrice } from '../utils/supplierCatalogTax';
+import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
 import { normalizeName } from '../utils/addProductSmarts';
 import '../styles/supplier-order-create.css';
 
@@ -223,7 +224,7 @@ const OrderItemsSelector = ({
       const updated = orderItems.map((item, index) => index === existingIndex
         ? { ...item, quantity: item.quantity + (Number(catalogItem.min_order_qty) || 1), display_quantity: item.quantity + (Number(catalogItem.min_order_qty) || 1), total: (item.quantity + (Number(catalogItem.min_order_qty) || 1)) * item.unit_price }
         : item);
-      onItemsChange(updated);
+      commit(updated);
       return;
     }
     const quantity = Number(catalogItem.min_order_qty) || 1;
@@ -241,6 +242,9 @@ const OrderItemsSelector = ({
       unit_type: catalogItem.unit || 'units',
       unit_price: unitPrice,
       buying_price: unitPrice,
+      tax_rate: Number(catalogItem.tax_rate) || 18,
+      tax_included: pricingMode === 'supplier_price',
+      price_source: pricingMode === 'supplier_price' ? 'supplier' : 'admin',
       requires_supplier_quote: requiresSupplierQuote,
       total: quantity * unitPrice,
       margin: 0,
@@ -248,13 +252,7 @@ const OrderItemsSelector = ({
     };
     const updated = [...orderItems, item];
     onItemsChange(updated);
-    onTotalsChange({
-      subtotal: updated.reduce((sum, row) => sum + Number(row.total || 0), 0),
-      tax: updated.reduce((sum, row) => sum + Number(row.total || 0), 0) * 0.18,
-      total: updated.reduce((sum, row) => sum + Number(row.total || 0), 0) * 1.18,
-      itemCount: updated.length,
-      totalUnits: updated.reduce((sum, row) => sum + Number(row.quantity || 0), 0)
-    });
+    onTotalsChange(calculateSupplierOrderTotals(updated));
     if (requiresSupplierQuote) toast.info(`${catalogItem.name} added; the supplier can provide or revise its price.`);
     else toast.success(`${catalogItem.name} added to the order`);
   };
@@ -359,14 +357,7 @@ const OrderItemsSelector = ({
   // One place that saves a new list of rows and keeps the parent's totals in step
   const commit = (updatedItems) => {
     onItemsChange(updatedItems);
-    const subtotal = updatedItems.reduce((sum, item) => sum + Number(item.total || 0), 0);
-    onTotalsChange({
-      subtotal,
-      tax: subtotal * 0.18,
-      total: subtotal * 1.18,
-      itemCount: updatedItems.length,
-      totalUnits: updatedItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0)
-    });
+    onTotalsChange(calculateSupplierOrderTotals(updatedItems));
   };
 
   const firstImage = (images) => (Array.isArray(images) ? images[0] : images) || null;
@@ -453,6 +444,7 @@ const OrderItemsSelector = ({
     const offer = supplierId ? supplierOfferFor(product) : null;
     const publishedSupplierPrice = Number(offer?.price_per_unit) || 0;
     const unitPriceForProduct = priceFor(product);
+    const usesSupplierPrice = pricingMode === 'supplier_price' && publishedSupplierPrice > 0;
     const requiresSupplierQuote = Boolean(supplierId) && publishedSupplierPrice <= 0;
     if (unitPriceForProduct <= 0 && !requiresSupplierQuote) {
       toast.warning(!supplierId && pricingMode === 'supplier_price'
@@ -485,6 +477,9 @@ const OrderItemsSelector = ({
       batch_number: offer?.next_batch_number || '',
       expiry_date: offer?.next_expiry_date || '',
       supplier_catalog_item_id: offer?.id || null,
+      tax_rate: Number(offer?.tax_rate) || 18,
+      tax_included: usesSupplierPrice,
+      price_source: usesSupplierPrice ? 'supplier' : 'admin',
       buying_price: buyingPriceForProduct,
       total: unitPriceForProduct,
       margin: unitPriceForProduct - buyingPriceForProduct,
@@ -656,7 +651,9 @@ const OrderItemsSelector = ({
           <div className="ois-grid">
             {shownCatalog.map((item) => {
               const idx = rowIndexOfCatalog(item.id);
-              const vat = supplierCatalogTaxForPrice(item.price_per_unit, item);
+              // Supplier catalog prices are buyer-facing gross prices in the
+              // purchase-order flow. Never add VAT again to the listed price.
+              const vat = supplierCatalogTaxForPrice(item.price_per_unit, { ...item, tax_included: true });
               const vatNote = vat.taxRate > 0
                 ? vat.taxIncluded
                   ? `VAT ${vat.taxRate}% included${vat.amount > 0 ? ` · ${formatCurrency(vat.taxAmount)}/${item.unit || 'unit'}` : ''}`

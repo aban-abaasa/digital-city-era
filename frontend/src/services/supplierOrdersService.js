@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { transferFromBusinessWallet, getOrCreateBusinessWallet } from './icanWalletService';
+import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -329,12 +330,7 @@ export const createPurchaseOrder = async (orderData) => {
     const managerId = user?.id || getManagerId();
 
     const orderItems = orderData.items || [];
-    const subtotal = orderItems.reduce(
-      (sum, item) => sum + (item.quantity || 0) * (item.unit_price || 0),
-      0
-    );
-    const taxAmount = subtotal * 0.18;
-    const totalAmount = subtotal + taxAmount;
+    const { subtotal, tax: taxAmount, total: totalAmount } = calculateSupplierOrderTotals(orderItems);
     const needsSupplierQuote = orderItems.length === 0 || orderItems.some((item) => (
       item.requires_supplier_quote || Number(item.unit_price ?? item.unitPrice ?? item.price ?? 0) <= 0
     ));
