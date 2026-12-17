@@ -12,7 +12,8 @@ ALTER TABLE public.products
 ALTER TABLE public.purchase_orders
   ADD COLUMN IF NOT EXISTS inventory_receiving_items JSONB NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS supplier_delivery_confirmed_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS supplier_delivery_confirmed_by UUID;
+  ADD COLUMN IF NOT EXISTS supplier_delivery_confirmed_by UUID,
+  ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
 
 ALTER TABLE public.inventory
   ADD COLUMN IF NOT EXISTS supermarket_id UUID REFERENCES public.supermarkets(id) ON DELETE CASCADE,
@@ -220,5 +221,76 @@ DROP TRIGGER IF EXISTS po_received_update_inventory ON public.purchase_orders;
 CREATE TRIGGER po_received_update_inventory
   AFTER UPDATE ON public.purchase_orders
   FOR EACH ROW EXECUTE FUNCTION public.update_inventory_on_po_received();
+
+-- Receiving is controlled by the store manager, not by payment and not by a
+-- separate supplier delivery timestamp. The manager's Receive into POS action
+-- is the explicit confirmation that the goods have arrived. A supplier may
+-- still record its own delivery timestamp, but it is optional for receiving.
+CREATE OR REPLACE FUNCTION public.require_manager_receipt_access()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_user_id UUID;
+  v_manager_allowed BOOLEAN := FALSE;
+BEGIN
+  IF OLD.status IS DISTINCT FROM 'received' AND NEW.status = 'received' THEN
+    IF OLD.status <> 'confirmed' THEN
+      RAISE EXCEPTION 'The supplier must accept the order before the store can receive it into POS.';
+    END IF;
+
+    IF NEW.supermarket_id IS NULL THEN
+      RAISE EXCEPTION 'A store is required before receiving a purchase order.';
+    END IF;
+
+    IF COALESCE(NEW.delivery_method, '') NOT IN (
+      'supplier_delivery', 'supplier_own_delivery', 'mybodaguy_delivery', 'supermarket_pickup'
+    ) THEN
+      RAISE EXCEPTION 'Choose a delivery method before receiving this order.';
+    END IF;
+
+    SELECT u.id INTO v_user_id
+      FROM public.users u
+     WHERE u.auth_id = auth.uid() OR u.id = auth.uid()
+     ORDER BY CASE WHEN u.auth_id = auth.uid() THEN 0 ELSE 1 END
+     LIMIT 1;
+
+    SELECT EXISTS (
+      SELECT 1
+        FROM public.users u
+       WHERE (u.auth_id = auth.uid() OR u.id = auth.uid())
+         AND u.supermarket_id = NEW.supermarket_id
+         AND u.role IN ('admin', 'manager', 'store_manager', 'superadmin')
+         AND COALESCE(u.is_active, true)
+    ) OR EXISTS (
+      SELECT 1
+        FROM public.supermarkets s
+       WHERE s.id = NEW.supermarket_id
+         AND s.owner_user_id = auth.uid()
+    ) OR EXISTS (
+      SELECT 1
+        FROM public.supermarket_staff ss
+       WHERE ss.supermarket_id = NEW.supermarket_id
+         AND ss.user_id IN (auth.uid(), v_user_id)
+         AND ss.role IN ('manager', 'admin')
+         AND ss.status = 'active'
+    ) INTO v_manager_allowed;
+
+    IF NOT v_manager_allowed THEN
+      RAISE EXCEPTION 'Only the store manager or admin can receive this order into POS.';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS po_require_supplier_delivery_confirmation ON public.purchase_orders;
+DROP TRIGGER IF EXISTS po_require_manager_receipt_access ON public.purchase_orders;
+CREATE TRIGGER po_require_manager_receipt_access
+  BEFORE UPDATE OF status ON public.purchase_orders
+  FOR EACH ROW EXECUTE FUNCTION public.require_manager_receipt_access();
 
 NOTIFY pgrst, 'reload schema';

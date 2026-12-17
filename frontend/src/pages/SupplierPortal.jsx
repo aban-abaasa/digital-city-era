@@ -37,7 +37,7 @@ import SupplierDirectSales from '../components/SupplierDirectSales';
 import FarmProduceBoard from '../components/FarmProduceBoard';
 import ICANWalletPage from './ICANWalletPage';
 import useSupermarketBranding from '../hooks/useSupermarketBranding';
-import { confirmSupplierOrderDelivery, getSupplierOrderMatchIds, getSupplierBusinessProfileMatchIds, submitSupplierPurchaseOrderQuote } from '../services/supplierOrdersService';
+import { getSupplierOrderMatchIds, getSupplierBusinessProfileMatchIds, submitSupplierPurchaseOrderQuote } from '../services/supplierOrdersService';
 import UseBusinessProfileTab from '../components/UseBusinessProfileTab';
 import { useTheme } from '../contexts/ThemeContext';
 import PortalHeader from '../components/PortalHeader';
@@ -90,7 +90,6 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
   const [vehicleChoiceOrderId, setVehicleChoiceOrderId] = useState(null);
   useBackLayer(!!vehicleChoiceOrderId, () => setVehicleChoiceOrderId(null));
   const [confirmingOrder, setConfirmingOrder] = useState(false);
-  const [confirmingDeliveryOrderId, setConfirmingDeliveryOrderId] = useState(null);
   const [expandedOrderId, setExpandedOrderId] = useState(null);
   const [supplierProfile, setSupplierProfile] = useState({
     name: '',
@@ -2641,42 +2640,6 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
     return userId;
   };
 
-  const handleConfirmDelivery = async (orderId) => {
-    if (!window.confirm('Confirm that this order has been delivered to the store? The manager will then be able to receive it into POS.')) return;
-    setConfirmingDeliveryOrderId(orderId);
-    try {
-      if (!navigator.onLine) {
-        const userId = await queueSupplierOrderChange('supplier-delivery-confirm', { orderId });
-        const nextOrders = pendingOrders.map((order) => order.orderId === orderId
-          ? { ...order, fullOrder: { ...order.fullOrder, offline_delivery_confirmation_pending: true } }
-          : order);
-        setPendingOrders(nextOrders);
-        await savePortalSnapshot('supplier', userId, 'orders', nextOrders);
-        alert('Delivery confirmation saved on this device. It will sync when connected.');
-        return;
-      }
-      const result = await confirmSupplierOrderDelivery(orderId);
-      if (!result.success) {
-        if (!isNetworkFailure(result.error)) throw new Error(result.error);
-        const userId = await queueSupplierOrderChange('supplier-delivery-confirm', { orderId });
-        const nextOrders = pendingOrders.map((order) => order.orderId === orderId
-          ? { ...order, fullOrder: { ...order.fullOrder, offline_delivery_confirmation_pending: true } }
-          : order);
-        setPendingOrders(nextOrders);
-        await savePortalSnapshot('supplier', userId, 'orders', nextOrders);
-        alert('Connection dropped. Delivery confirmation is saved on this device and will sync when connected.');
-        return;
-      }
-      alert('Delivery confirmed. The store manager can now receive the products into POS.');
-      await loadSupplierData();
-    } catch (error) {
-      console.error('Could not confirm supplier delivery:', error);
-      alert('Could not confirm delivery: ' + error.message);
-    } finally {
-      setConfirmingDeliveryOrderId(null);
-    }
-  };
-
   // Handle order rejection
   const handleRejectOrder = async (orderId) => {
     const reason = prompt('Enter reason for rejection:');
@@ -3003,30 +2966,9 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
 
                     {order.status === 'confirmed' && (
                       <div className="supplier-delivery-confirmation">
-                        {order.fullOrder?.offline_delivery_confirmation_pending ? (
-                          <p className="supplier-delivery-confirmation-status is-waiting">
-                            <FiClock aria-hidden="true" /> Delivery confirmation saved offline. It will sync when connected.
-                          </p>
-                        ) : order.fullOrder?.supplier_delivery_confirmed_at ? (
-                          <p className="supplier-delivery-confirmation-status">
-                            <FiCheckCircle aria-hidden="true" /> Delivery confirmed to store. Waiting for the manager to receive it into POS.
-                          </p>
-                        ) : (
-                          <>
-                            <p className="supplier-delivery-confirmation-status is-waiting">
-                              Order accepted. Confirm delivery after the goods reach the store.
-                            </p>
-                            <button
-                              type="button"
-                              className="supplier-delivery-confirm-button"
-                              disabled={confirmingDeliveryOrderId === order.orderId}
-                              onClick={() => handleConfirmDelivery(order.orderId)}
-                            >
-                              <FiCheckCircle aria-hidden="true" />
-                              {confirmingDeliveryOrderId === order.orderId ? 'Confirming…' : 'Confirm delivery to store'}
-                            </button>
-                          </>
-                        )}
+                        <p className="supplier-delivery-confirmation-status is-waiting">
+                          <FiClock aria-hidden="true" /> Order accepted. The store manager will mark it received when the goods arrive. Payment is not required first.
+                        </p>
                       </div>
                     )}
                   </div>

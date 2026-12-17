@@ -77,8 +77,8 @@ const getSupabaseErrorMessage = (error) => {
 };
 
 // Resolve every supplier line to a product owned by the receiving store before
-// the purchase order transitions to received. The database trigger then adds
-// stock and records its batch exactly once in the same transaction.
+// the manager confirms that the delivery has arrived. The database trigger
+// then adds stock and records its batch exactly once in the same transaction.
 const prepareReceivedOrderItems = async (items, supermarketId, orderRef) => {
   const orderItems = getOrderItems(items);
   if (orderItems.length === 0) throw new Error('This order has no products to receive.');
@@ -830,10 +830,15 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
       toast.warning('This order is already received. Inventory is only added once when an order is received.');
       return;
     }
-    if (order.status !== 'confirmed' || !order.supplier_delivery_confirmed_at) {
-      toast.info(order.status === 'confirmed'
-        ? 'Waiting for the supplier to confirm delivery to the store.'
-        : 'Waiting for the supplier to accept the order and confirm delivery.');
+    if (order.status !== 'confirmed') {
+      toast.info('Waiting for the supplier to accept the order before it can be received.');
+      return;
+    }
+
+    // Payment and delivery are separate events. The manager decides whether
+    // the goods have actually arrived; no payment is required to receive stock.
+    if (!window.confirm('Have these products arrived at the store?\n\nOK = Received: add them to inventory now.\nCancel = Not yet: keep this order waiting.')) {
+      toast.info('Delivery is still waiting. Inventory was not changed.');
       return;
     }
     setLoading(true);
@@ -844,8 +849,8 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
         .eq('id', order.id)
         .maybeSingle();
       if (orderError) throw orderError;
-      if (!confirmedOrder || confirmedOrder.status !== 'confirmed' || !confirmedOrder.supplier_delivery_confirmed_at) {
-        throw new Error('The supplier must confirm delivery before this order can be received into POS.');
+      if (!confirmedOrder || confirmedOrder.status !== 'confirmed') {
+        throw new Error('The supplier must accept the order before it can be received into POS.');
       }
       const deliveryMethod = confirmedOrder.delivery_method || (confirmedOrder.preferred_vehicle_type ? 'supplier_delivery' : null);
       if (!deliveryMethod) throw new Error('The supplier must choose a delivery method before confirming delivery.');
@@ -868,10 +873,11 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
         status: 'received',
         supermarket_id: receivingStoreId,
         inventory_receiving_items: preparedItems,
+        delivery_method: deliveryMethod,
+        received_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }).eq('id', order.id)
-        .eq('status', 'confirmed')
-        .not('supplier_delivery_confirmed_at', 'is', null);
+        .eq('status', 'confirmed');
       if (error) throw error;
 
       // Do not rely on UPDATE ... RETURNING here. Some deployments have a
@@ -2007,12 +2013,15 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
                       </button>
                     )}
 
-                    {['pending_approval', 'approved', 'sent_to_supplier', 'confirmed'].includes(order.status)
-                      && !order.supplier_delivery_confirmed_at && (
+                    {['pending_approval', 'approved', 'sent_to_supplier'].includes(order.status) && (
                       <p className="so-receive-wait" role="status">
-                        {order.status === 'confirmed'
-                          ? 'Order accepted by supplier. Waiting for supplier delivery confirmation.'
-                          : 'Waiting for the supplier to accept the order and confirm delivery.'}
+                        Waiting for the supplier to accept the order before it can be received.
+                      </p>
+                    )}
+
+                    {order.status === 'confirmed' && (
+                      <p className="so-receive-wait" role="status">
+                        Supplier accepted the order. The manager can mark it received when the goods arrive; payment is not required.
                       </p>
                     )}
 
@@ -2054,10 +2063,10 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
                       className="flex-1 min-w-[180px] bg-gradient-to-r from-indigo-600 to-blue-600 text-white px-4 py-3 rounded-lg hover:from-indigo-700 hover:to-blue-700 active:from-indigo-800 active:to-blue-800 transition-all duration-300 flex items-center justify-center space-x-2 font-bold shadow-lg cursor-pointer hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
                       title={order.status === 'received' || order.added_to_pos
                         ? 'This delivery is already active in POS'
-                        : order.supplier_delivery_confirmed_at
-                          ? 'Receive the supplier-confirmed delivery into POS'
-                          : 'This action becomes available after the supplier confirms delivery'}
-                      disabled={getOrderItems(order.items).length === 0 || order.added_to_pos || order.status === 'received' || order.status !== 'confirmed' || !order.supplier_delivery_confirmed_at}
+                        : order.status === 'confirmed'
+                          ? 'Manager confirms arrival; payment is not required'
+                          : 'This action becomes available after the supplier accepts the order'}
+                      disabled={getOrderItems(order.items).length === 0 || order.added_to_pos || order.status === 'received' || order.status !== 'confirmed'}
                     >
                       <FiPlus className="h-5 w-5" />
                       <span>➕ {order.added_to_pos || order.status === 'received' ? 'Added to POS ✓' : 'Receive into POS'}</span>
