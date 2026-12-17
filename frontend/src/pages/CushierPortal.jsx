@@ -2402,7 +2402,8 @@ const CashierPortal = () => {
         if (paymentMethodId === 'cash_ugx') clearCompletedSale();
 
         // 🔥 Update stock in Supabase after successful payment
-        if (!queuedInstead) try {
+        if (!queuedInstead) {
+          const updateStock = async () => { try {
           const stockUpdated = itemsForStockUpdate.length === 0
             ? true
             : await inventoryService.adjustStockAfterSale(itemsForStockUpdate, saleId);
@@ -2421,6 +2422,10 @@ const CashierPortal = () => {
         } catch (stockError) {
           console.error('❌ Error updating stock:', stockError);
           toast.warning('⚠️ Payment successful but stock update failed.');
+        }
+          };
+          if (paymentMethodId === 'cash_ugx') void updateStock();
+          else await updateStock();
         }
       }
 
