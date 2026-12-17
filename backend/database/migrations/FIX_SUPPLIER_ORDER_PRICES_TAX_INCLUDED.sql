@@ -44,7 +44,8 @@ BEGIN
       WHEN p_supplier_prices_tax_included THEN TRUE
       ELSE COALESCE(
         NULLIF(v_item->>'tax_included', '')::BOOLEAN,
-        LOWER(COALESCE(v_item->>'price_source', '')) = 'supplier',
+        LOWER(COALESCE(v_item->>'price_source', '')) = 'supplier'
+          OR NULLIF(BTRIM(COALESCE(v_item->>'supplier_catalog_item_id', '')), '') IS NOT NULL,
         FALSE
       )
     END;
@@ -336,5 +337,68 @@ REVOKE ALL ON FUNCTION public.calculate_supplier_purchase_order_totals(JSONB, NU
 GRANT EXECUTE ON FUNCTION public.calculate_supplier_purchase_order_totals(JSONB, NUMERIC, BOOLEAN) TO authenticated;
 REVOKE ALL ON FUNCTION public.manager_review_purchase_order_quote_v1(UUID, TEXT, JSONB, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.manager_review_purchase_order_quote_v1(UUID, TEXT, JSONB, TEXT) TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
+
+-- Backfill manager-approved supplier orders created before the application
+-- stopped adding VAT a second time. The existing item prices are retained;
+-- only the stored accounting totals are corrected. Payment transactions and
+-- amount_paid_ugx are never rewritten. Cancelled and completed orders are
+-- intentionally left untouched.
+DO $$
+DECLARE
+  v_updated INTEGER := 0;
+BEGIN
+  EXECUTE 'ALTER TABLE public.purchase_orders DISABLE TRIGGER guard_supplier_quote_order_updates';
+
+  BEGIN
+    WITH recalculated AS (
+      SELECT
+        po.id,
+        totals.subtotal,
+        totals.tax_amount,
+        totals.total_amount
+      FROM public.purchase_orders po
+      CROSS JOIN LATERAL public.calculate_supplier_purchase_order_totals(
+        COALESCE(po.items, '[]'::JSONB),
+        COALESCE(po.tax_rate, 18),
+        po.supplier_quote_status = 'accepted'
+      ) totals
+      WHERE po.status IN ('approved', 'sent_to_supplier', 'confirmed', 'received')
+        AND COALESCE(po.supplier_quote_status, 'not_requested') IN ('accepted', 'not_requested')
+        AND jsonb_typeof(COALESCE(po.items, '[]'::JSONB)) = 'array'
+        AND (
+          po.supplier_quote_status = 'accepted'
+          OR EXISTS (
+            SELECT 1
+              FROM jsonb_array_elements(COALESCE(po.items, '[]'::JSONB)) item
+             WHERE NULLIF(BTRIM(COALESCE(item->>'supplier_catalog_item_id', '')), '') IS NOT NULL
+                OR LOWER(COALESCE(item->>'price_source', '')) = 'supplier'
+          )
+        )
+    )
+    UPDATE public.purchase_orders po
+       SET subtotal = recalculated.subtotal,
+           tax_amount = recalculated.tax_amount,
+           total_amount = recalculated.total_amount,
+           total_amount_ugx = recalculated.total_amount,
+           balance_due_ugx = GREATEST(
+             recalculated.total_amount - COALESCE(po.amount_paid_ugx, 0),
+             0
+           ),
+           updated_at = now()
+      FROM recalculated
+     WHERE po.id = recalculated.id;
+
+    GET DIAGNOSTICS v_updated = ROW_COUNT;
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'ALTER TABLE public.purchase_orders ENABLE TRIGGER guard_supplier_quote_order_updates';
+    RAISE;
+  END;
+
+  EXECUTE 'ALTER TABLE public.purchase_orders ENABLE TRIGGER guard_supplier_quote_order_updates';
+  RAISE NOTICE 'Corrected tax-inclusive totals for % manager-approved supplier orders', v_updated;
+END;
+$$;
 
 NOTIFY pgrst, 'reload schema';
