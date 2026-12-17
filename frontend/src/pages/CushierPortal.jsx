@@ -40,7 +40,7 @@ import {
 import { queueSale, initPosOfflineSync, onSyncStateChange, getPendingSalesCount, generateTransactionId } from '../services/posOfflineQueue';
 import {
   saveCatalog, loadCatalog, saveCachedProfile, loadCachedProfile,
-  getCachedIdentity, loadPortalSnapshot, saveCachedIdentity, isNetworkFailure, precacheAppForOffline
+  getCachedIdentity, loadPortalSnapshot, savePortalSnapshot, saveCachedIdentity, isNetworkFailure, precacheAppForOffline
 } from '../services/posOfflineCache';
 import { supabase, supabaseConfig } from '../services/supabase';
 import { clearLocalStaffSession, getLocalStaffSession } from '../services/localBusinessStaffService';
@@ -501,6 +501,14 @@ const CashierPortal = () => {
       // Offline, or the lookup couldn't reach the backend: the supermarket
       // this till last loaded is the one it belongs to.
       if (!supermarketId) supermarketId = getCachedIdentity()?.supermarketId;
+      if (!supermarketId) {
+        const savedProfile = await loadCachedProfile();
+        const cachedIdentity = getCachedIdentity();
+        const belongsToCurrentUser = !cachedIdentity?.userId
+          || !savedProfile?.user_id
+          || savedProfile.user_id === cachedIdentity.userId;
+        if (belongsToCurrentUser) supermarketId = savedProfile?.supermarket_id;
+      }
       console.log('Loading products for supermarket:', supermarketId);
 
       if (!supermarketId) {
@@ -1659,34 +1667,64 @@ const CashierPortal = () => {
   }, []);
 
   const loadTillSuppliesAndStats = async () => {
+    const identity = getCachedIdentity();
+    const cacheUserId = cashierProfile?.user_id || identity?.userId;
+    const cached = cacheUserId
+      ? await loadPortalSnapshot('cashier', cacheUserId, 'supplies')
+      : null;
+    const restoreSavedSupplies = () => {
+      if (!cached?.value) return false;
+      if (Array.isArray(cached.value.supplies)) setTillSupplies(cached.value.supplies);
+      if (cached.value.orderStats) setOrderStats(cached.value.orderStats);
+      return true;
+    };
+
     try {
+      // A refresh while disconnected must render the last known supply/order
+      // state immediately. It is a snapshot, not a replacement for a later
+      // live refresh when the connection comes back.
+      if (!navigator.onLine) {
+        restoreSavedSupplies();
+        return;
+      }
+
       // Load till supplies inventory
       const suppliesResponse = await cashierOrdersService.getTillSupplies();
-      setTillSupplies(suppliesResponse.supplies || []);
+      if (suppliesResponse.success !== false) {
+        setTillSupplies(suppliesResponse.supplies || []);
+      } else if (!restoreSavedSupplies()) {
+        return;
+      }
 
       // Get current user ID (assuming you have auth)
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         // Load cashier's order statistics
         const statsResponse = await cashierOrdersService.getCashierOrders(user.id);
-        setOrderStats({
-          myOrders: statsResponse.orders?.length || 0,
-          approved: statsResponse.approved || 0,
-          totalPaid: statsResponse.totalPaid || 0,
-          pending: statsResponse.pending || 0
-        });
+        const nextOrderStats = statsResponse.success !== false
+          ? {
+            myOrders: statsResponse.orders?.length || 0,
+            approved: statsResponse.stats?.approved || statsResponse.approved || 0,
+            totalPaid: statsResponse.stats?.totalPaid || statsResponse.totalPaid || 0,
+            pending: statsResponse.stats?.pending || statsResponse.pending || 0
+          }
+          : (cached?.value?.orderStats || orderStats);
+        if (statsResponse.success !== false) setOrderStats(nextOrderStats);
+        const snapshotUserId = user.id || cacheUserId;
+        if (snapshotUserId) {
+          await savePortalSnapshot('cashier', snapshotUserId, 'supplies', {
+            supplies: suppliesResponse.success !== false ? (suppliesResponse.supplies || []) : (cached?.value?.supplies || []),
+            orderStats: nextOrderStats
+          });
+        }
+      } else {
+        restoreSavedSupplies();
       }
     } catch (error) {
       console.error('❌ Error loading till supplies:', error);
-      // Use fallback static data if Supabase fails
-      setTillSupplies([
-        { id: 1, item_name: 'Shopping Bags (Small)', current_stock: 150, minimum_stock: 50, item_category: 'bags', unit_cost: 50 },
-        { id: 2, item_name: 'Receipt Paper Rolls', current_stock: 8, minimum_stock: 15, item_category: 'paper', unit_cost: 5000 },
-        { id: 3, item_name: 'Coin Trays', current_stock: 3, minimum_stock: 5, item_category: 'equipment', unit_cost: 12000 },
-        { id: 4, item_name: 'Hand Sanitizer (500ml)', current_stock: 12, minimum_stock: 10, item_category: 'cleaning', unit_cost: 8000 },
-        { id: 5, item_name: 'Price Tags', current_stock: 25, minimum_stock: 30, item_category: 'stationery', unit_cost: 2000 },
-        { id: 6, item_name: 'Batteries (AA)', current_stock: 6, minimum_stock: 8, item_category: 'equipment', unit_cost: 3000 }
-      ]);
+      // Keep the last real state instead of replacing it with an empty or
+      // fabricated list when Supabase is temporarily unavailable.
+      restoreSavedSupplies();
     }
   };
 

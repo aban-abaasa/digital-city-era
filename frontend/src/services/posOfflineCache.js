@@ -73,6 +73,7 @@ export function isNetworkFailure(errOrMessage) {
   if (!errOrMessage) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
   if (errOrMessage.name === 'AuthRetryableFetchError') return true;
+  if (errOrMessage.name === 'AbortError' && /signal is aborted|aborted without reason|timeout|timed out/i.test(errOrMessage.message || '')) return true;
   const message = typeof errOrMessage === 'string' ? errOrMessage : errOrMessage.message;
   return NETWORK_FAILURE_RE.test(message || '');
 }
@@ -167,8 +168,16 @@ export function saveCachedIdentity(partial) {
     const existing = getCachedIdentity() || {};
     // A different person signing in on this device starts from a clean slate —
     // never inherit the previous cashier's role or supermarket.
-    const base = partial.userId && existing.userId && partial.userId !== existing.userId ? {} : existing;
-    const merged = { ...base, ...partial, savedAt: Date.now() };
+    const base = partial?.userId && existing.userId && partial.userId !== existing.userId ? {} : existing;
+    // Loader calls often only know one field at a time. Do not let an
+    // unavailable network response overwrite a good supermarket/role with
+    // `undefined`; that was why a refreshed cashier could end up with
+    // "Loading products for supermarket: undefined" while the catalog was
+    // already stored on the device.
+    const definedPartial = Object.fromEntries(
+      Object.entries(partial || {}).filter(([, value]) => value !== undefined)
+    );
+    const merged = { ...base, ...definedPartial, savedAt: Date.now() };
     localStorage.setItem(IDENTITY_KEY, JSON.stringify(merged));
   } catch { /* storage unavailable */ }
 }

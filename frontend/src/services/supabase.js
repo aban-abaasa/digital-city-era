@@ -89,6 +89,109 @@ if (typeof window !== 'undefined' && window.location.hash) {
 // Create Supabase client as singleton - Fixed pattern
 let supabaseInstance = null
 
+const SUPABASE_REQUEST_TIMEOUT_MS = 45_000;
+const SUPABASE_RETRY_DELAYS_MS = [350, 1_000];
+const RETRYABLE_RESPONSE_STATUS = new Set([502, 503, 504]);
+const SAFE_RETRY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+const makeAbortError = () => {
+  try {
+    return new DOMException('The operation was aborted.', 'AbortError');
+  } catch {
+    const error = new Error('The operation was aborted.');
+    error.name = 'AbortError';
+    return error;
+  }
+};
+
+const waitBeforeRetry = (delayMs, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) {
+    reject(signal.reason || makeAbortError());
+    return;
+  }
+
+  let timerId;
+  const abort = () => {
+    window.clearTimeout(timerId);
+    timerId = null;
+    signal?.removeEventListener('abort', abort);
+    reject(signal.reason || makeAbortError());
+  };
+
+  timerId = window.setTimeout(() => {
+    signal?.removeEventListener('abort', abort);
+    resolve();
+  }, delayMs);
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
+});
+
+const isTransientFetchError = (error) => {
+  if (!error || error.name === 'AbortError') return false;
+  return /failed to fetch|networkerror|network request failed|network error|load failed|fetch failed|econn|enotfound/i.test(
+    error.message || String(error)
+  );
+};
+
+// Supabase occasionally returns a gateway error while Auth or PostgREST is
+// restarting. Retrying only Auth calls and idempotent reads prevents a short
+// outage from becoming a failed login or an empty portal, while avoiding
+// duplicate writes such as sales or inventory updates.
+const fetchWithSupabaseRetry = async (url, init = {}, attempt = 0) => {
+  const requestUrl = String(url);
+  const method = String(init.method || 'GET').toUpperCase();
+  const isAuthRequest = requestUrl.includes('/auth/v1/');
+  const mayRetry = isAuthRequest || SAFE_RETRY_METHODS.has(method);
+  const callerSignal = init.signal;
+
+  if (callerSignal?.aborted) throw callerSignal.reason || makeAbortError();
+
+  const controller = new AbortController();
+  let timedOut = false;
+  let timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort(makeAbortError());
+  }, SUPABASE_REQUEST_TIMEOUT_MS);
+  const abortFromCaller = () => controller.abort(callerSignal.reason || makeAbortError());
+  callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  const cleanup = () => {
+    window.clearTimeout(timeoutId);
+    timeoutId = null;
+    callerSignal?.removeEventListener('abort', abortFromCaller);
+  };
+
+  let response;
+  try {
+    // Preserve the signal supplied by supabase-js. The old implementation
+    // replaced it with its own controller, which turned normal Auth retries
+    // into "signal is aborted without reason" errors.
+    response = await fetch(requestUrl, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    cleanup();
+    const canRetry = mayRetry
+      && attempt < SUPABASE_RETRY_DELAYS_MS.length
+      && !callerSignal?.aborted
+      && (timedOut || isTransientFetchError(error));
+    if (!canRetry) throw error;
+    await waitBeforeRetry(SUPABASE_RETRY_DELAYS_MS[attempt], callerSignal);
+    return fetchWithSupabaseRetry(requestUrl, init, attempt + 1);
+  }
+  cleanup();
+
+  const canRetry = mayRetry
+    && RETRYABLE_RESPONSE_STATUS.has(response.status)
+    && attempt < SUPABASE_RETRY_DELAYS_MS.length
+    && !callerSignal?.aborted;
+  if (!canRetry) return response;
+
+  try { response.body?.cancel?.(); } catch { /* response body already closed */ }
+  await waitBeforeRetry(SUPABASE_RETRY_DELAYS_MS[attempt], callerSignal);
+  return fetchWithSupabaseRetry(requestUrl, init, attempt + 1);
+};
+
 function initSupabase() {
   if (!supabaseInstance) {
     // Other apps in this workspace (ICAN, mybodaguy) get bundled onto this
@@ -138,18 +241,7 @@ function initSupabase() {
             } catch { /* no signed-in local staff session */ }
           }
 
-          // Add 45 second timeout for API calls (increased for mobile networks)
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => {
-            controller.abort();
-          }, 45000);
-
-          return fetch(url, {
-            ...init,
-            signal: controller.signal
-          }).finally(() => {
-            clearTimeout(timeoutId);
-          });
+          return fetchWithSupabaseRetry(url, init);
         }
       }
     })

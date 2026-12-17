@@ -41,6 +41,8 @@ export const ROLE_LEVEL = { customer: 0, supplier: 0, cashier: 1, employee: 1, m
 const REDIRECT_LOOP_KEY = 'role_protected_redirect_guard';
 const REDIRECT_LOOP_WINDOW_MS = 8000;
 const REDIRECT_LOOP_MAX = 4;
+const ROLE_SESSION_CHECK_TIMEOUT_MS = 5000;
+const ROLE_LOOKUP_TIMEOUT_MS = 6000;
 
 const withTimeout = (request, timeoutMs, message) => new Promise((resolve, reject) => {
   const timeout = window.setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -116,7 +118,7 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
 
         const { data: { session }, error: sessionError } = await withTimeout(
           () => supabase.auth.getSession(),
-          1200,
+          ROLE_SESSION_CHECK_TIMEOUT_MS,
           'Authentication check timed out'
         );
         console.log('[ROLE-GUARD] path=', location.pathname, 'session user=', session?.user?.email || null, 'sessionError=', sessionError || null);
@@ -153,10 +155,10 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         let { data: userRow, error: userError } = await withTimeout(
           () => supabase
             .from('users')
-            .select('id, email, full_name, role, is_active')
+            .select('id, email, full_name, role, is_active, supermarket_id')
             .or(`auth_id.eq.${session.user.id},id.eq.${session.user.id}`)
             .maybeSingle(),
-          1800,
+          ROLE_LOOKUP_TIMEOUT_MS,
           'User role lookup timed out'
         );
 
@@ -197,7 +199,12 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         }
 
         const role = userRow?.role?.toLowerCase() || null;
-        if (role) saveCachedIdentity({ userId: session.user.id, email: session.user.email, role });
+        if (role) saveCachedIdentity({
+          userId: session.user.id,
+          email: session.user.email,
+          role,
+          supermarketId: userRow?.supermarket_id
+        });
 
         let supplierTeamMember = false;
         if (allowSupplierTeam && userRow?.id) {

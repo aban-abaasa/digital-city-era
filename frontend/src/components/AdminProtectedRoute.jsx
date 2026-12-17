@@ -42,7 +42,7 @@ const AdminProtectedRoute = ({ children }) => {
     try {
       const sessionCheck = supabase.auth.getSession();
       const sessionTimeout = new Promise((_, reject) => {
-        window.setTimeout(() => reject(new Error('Authentication check timed out')), 1200);
+        window.setTimeout(() => reject(new Error('Authentication check timed out')), 5000);
       });
       const { data: { session }, error } = await Promise.race([sessionCheck, sessionTimeout]);
       const backendUnreachable = !navigator.onLine || isNetworkFailure(error);
