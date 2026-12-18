@@ -98,46 +98,41 @@ BEGIN
 
   BEGIN
     UPDATE public.purchase_orders po
-       SET items = normalized.items,
-           supplier_quote_items = normalized.quote_items,
+       SET items = COALESCE((
+             SELECT jsonb_agg(
+               CASE WHEN jsonb_typeof(e.item) = 'object' THEN
+                 jsonb_set(
+                   jsonb_set(
+                     jsonb_set(e.item, '{tax_included}', 'true'::jsonb, TRUE),
+                     '{supplier_price_tax_included}', 'true'::jsonb, TRUE
+                   ),
+                   '{supplier_listed_unit_price}',
+                   COALESCE(e.item->'unit_price', e.item->'unitPrice', e.item->'price', '0'::jsonb),
+                   TRUE
+                 )
+               ELSE e.item END
+               ORDER BY e.ordinality
+             )
+             FROM jsonb_array_elements(COALESCE(po.items, '[]'::jsonb)) WITH ORDINALITY AS e(item, ordinality)
+           ), '[]'::jsonb),
+           supplier_quote_items = COALESCE((
+             SELECT jsonb_agg(
+               CASE WHEN jsonb_typeof(e.item) = 'object' THEN
+                 jsonb_set(
+                   jsonb_set(
+                     jsonb_set(e.item, '{tax_included}', 'true'::jsonb, TRUE),
+                     '{supplier_price_tax_included}', 'true'::jsonb, TRUE
+                   ),
+                   '{supplier_listed_unit_price}',
+                   COALESCE(e.item->'unit_price', e.item->'unitPrice', e.item->'price', '0'::jsonb),
+                   TRUE
+                 )
+               ELSE e.item END
+               ORDER BY e.ordinality
+             )
+             FROM jsonb_array_elements(COALESCE(po.supplier_quote_items, '[]'::jsonb)) WITH ORDINALITY AS e(item, ordinality)
+           ), '[]'::jsonb),
            updated_at = now()
-      FROM LATERAL (
-        SELECT
-          COALESCE((
-            SELECT jsonb_agg(
-              CASE WHEN jsonb_typeof(e.item) = 'object' THEN
-                jsonb_set(
-                  jsonb_set(
-                    jsonb_set(e.item, '{tax_included}', 'true'::jsonb, TRUE),
-                    '{supplier_price_tax_included}', 'true'::jsonb, TRUE
-                  ),
-                  '{supplier_listed_unit_price}',
-                  COALESCE(e.item->'unit_price', e.item->'unitPrice', e.item->'price', '0'::jsonb),
-                  TRUE
-                )
-              ELSE e.item END
-              ORDER BY e.ordinality
-            )
-            FROM jsonb_array_elements(COALESCE(po.items, '[]'::jsonb)) WITH ORDINALITY AS e(item, ordinality)
-          ), '[]'::jsonb) AS items,
-          COALESCE((
-            SELECT jsonb_agg(
-              CASE WHEN jsonb_typeof(e.item) = 'object' THEN
-                jsonb_set(
-                  jsonb_set(
-                    jsonb_set(e.item, '{tax_included}', 'true'::jsonb, TRUE),
-                    '{supplier_price_tax_included}', 'true'::jsonb, TRUE
-                  ),
-                  '{supplier_listed_unit_price}',
-                  COALESCE(e.item->'unit_price', e.item->'unitPrice', e.item->'price', '0'::jsonb),
-                  TRUE
-                )
-              ELSE e.item END
-              ORDER BY e.ordinality
-            )
-            FROM jsonb_array_elements(COALESCE(po.supplier_quote_items, '[]'::jsonb)) WITH ORDINALITY AS e(item, ordinality)
-          ), '[]'::jsonb) AS quote_items
-      ) normalized
      WHERE COALESCE(po.status, '') <> 'cancelled'
        AND jsonb_typeof(COALESCE(po.items, '[]'::jsonb)) = 'array'
        AND jsonb_array_length(COALESCE(po.items, '[]'::jsonb)) > 0;
