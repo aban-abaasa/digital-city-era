@@ -218,9 +218,9 @@
   }
 }
 
-/* Focused basket view: use the available viewport for the list instead of
-   keeping the compact split-view height. The totals remain in the same panel
-   and the panel itself can still scroll on short screens. */
+/* Focused basket view: make the basket a straightforward top-to-bottom list.
+   The basket panel owns the scroll, so every scanned line remains in document
+   order and the totals naturally follow the last item. */
 @media (min-width: 641px) {
   .cashier-pos-columns.is-basket-focus {
     min-height: clamp(30rem, calc(100dvh - 9rem), 52rem);
@@ -236,14 +236,65 @@
   }
 
   .cashier-pos-columns.is-basket-focus .cashier-transaction-items {
-    min-height: 12rem;
+    min-height: 0;
     max-height: none;
-    flex: 1 1 auto;
+    flex: 0 0 auto;
+    gap: 0;
     margin: 0 -0.25rem 1rem;
-    padding: 0.4rem;
-    border: 1px solid rgba(196, 160, 82, 0.24);
-    border-radius: 0.75rem;
-    background: #faf8f1;
+    overflow: visible;
+    padding: 0;
+    border-top: 1px solid rgba(196, 160, 82, 0.3);
+    border-bottom: 1px solid rgba(196, 160, 82, 0.3);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .cashier-pos-columns.is-basket-focus .cashier-transaction-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 3.15rem;
+    padding: 0.55rem 0.45rem;
+    border-width: 0 0 1px;
+    border-color: rgba(196, 160, 82, 0.2);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    transform: none;
+  }
+
+  .cashier-pos-columns.is-basket-focus .cashier-transaction-item:last-child {
+    border-bottom: 0;
+  }
+
+  .cashier-pos-columns.is-basket-focus .cashier-transaction-item:hover {
+    background: rgba(250, 248, 241, 0.7);
+    box-shadow: none;
+    transform: none;
+  }
+
+  .cashier-pos-columns.is-basket-focus .cashier-transaction-item > .flex-1 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-width: 0;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .cashier-pos-columns.is-basket-focus .cashier-transaction-item-pricing {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 0;
+    white-space: nowrap;
+  }
+
+  .cashier-pos-columns.is-basket-focus .cashier-transaction-line-total {
+    grid-column: auto;
+    justify-content: flex-start;
+    padding-top: 0;
+    border-top: 0;
   }
 
   .cashier-pos-columns.is-basket-focus .cashier-transaction-totals {
