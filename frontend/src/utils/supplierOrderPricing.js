@@ -1,20 +1,12 @@
-// Supplier order totals always end at a buyer-facing, tax-inclusive total.
-// Supplier prices are already gross amounts. VAT is extracted for reporting,
-// never added on top of a supplier line. Admin/manual buying prices retain the
-// legacy tax-added behavior unless their line explicitly says tax is included.
+// Supplier order totals always end at the exact buyer-facing, tax-inclusive
+// amount entered for the product. Supplier and admin buying prices are already
+// gross amounts. VAT is extracted for reporting and never added on top.
 
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
-export const lineTaxIncluded = (item) => {
-  if (item?.price_source === 'supplier') return true;
-  // Older supplier lines may not have price_source, but an explicit admin
-  // line linked to supplier stock must retain the admin price treatment.
-  if (!item?.price_source && item?.supplier_catalog_item_id) return true;
-  if (item?.tax_included !== undefined && item?.tax_included !== null) {
-    return item.tax_included === true || item.tax_included === 'true';
-  }
-  return item?.price_source === 'supplier';
-};
+// Kept as a named helper for existing callers. Purchase-order prices are
+// always inclusive, regardless of legacy line metadata or price source.
+export const lineTaxIncluded = () => true;
 export const lineTaxRate = (item, defaultTaxRate = 18) => {
   const rate = Number(item?.tax_rate);
   return Number.isFinite(rate) && rate >= 0 ? rate : Number(defaultTaxRate) || 0;
@@ -23,6 +15,7 @@ export const lineTaxRate = (item, defaultTaxRate = 18) => {
 export const calculateSupplierOrderTotals = (items = [], defaultTaxRate = 18) => {
   let subtotal = 0;
   let tax = 0;
+  let total = 0;
   let totalUnits = 0;
 
   (items || []).forEach((item) => {
@@ -31,14 +24,12 @@ export const calculateSupplierOrderTotals = (items = [], defaultTaxRate = 18) =>
     if (quantity <= 0 || unitPrice < 0) return;
 
     const linePrice = quantity * unitPrice;
+    total += linePrice;
     const rate = lineTaxRate(item, defaultTaxRate);
     if (lineTaxIncluded(item)) {
       const lineTax = rate > 0 ? linePrice - (linePrice / (1 + rate / 100)) : 0;
       tax += lineTax;
       subtotal += linePrice - lineTax;
-    } else {
-      subtotal += linePrice;
-      tax += rate > 0 ? linePrice * rate / 100 : 0;
     }
     totalUnits += quantity;
   });
@@ -48,7 +39,7 @@ export const calculateSupplierOrderTotals = (items = [], defaultTaxRate = 18) =>
   return {
     subtotal: roundedSubtotal,
     tax: roundedTax,
-    total: roundMoney(roundedSubtotal + roundedTax),
+    total: roundMoney(total),
     itemCount: (items || []).length,
     totalUnits,
   };

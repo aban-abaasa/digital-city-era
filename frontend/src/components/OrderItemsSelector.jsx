@@ -251,8 +251,8 @@ const OrderItemsSelector = ({
       unit_price: unitPrice,
       buying_price: unitPrice,
       tax_rate: Number(catalogItem.tax_rate) || 18,
-      // The manager and inventory always receive the buyer-facing gross price.
-      tax_included: pricingMode === 'supplier_price',
+      // Both supplier listings and admin buying prices are already gross.
+      tax_included: true,
       price_source: pricingMode === 'supplier_price' ? 'supplier' : 'admin',
       requires_supplier_quote: requiresSupplierQuote,
       total: quantity * unitPrice,
@@ -487,8 +487,8 @@ const OrderItemsSelector = ({
       expiry_date: offer?.next_expiry_date || '',
       supplier_catalog_item_id: offer?.id || null,
       tax_rate: Number(offer?.tax_rate) || 18,
-      // `unit_price` is converted to the buyer-facing gross price above.
-      tax_included: usesSupplierPrice,
+      // `unit_price` is the buyer-facing gross buying price in either mode.
+      tax_included: true,
       price_source: usesSupplierPrice ? 'supplier' : 'admin',
       buying_price: buyingPriceForProduct,
       total: unitPriceForProduct,

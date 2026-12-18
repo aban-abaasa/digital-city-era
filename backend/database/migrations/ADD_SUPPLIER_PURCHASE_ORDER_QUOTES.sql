@@ -191,8 +191,12 @@ BEGIN
 
   v_subtotal := ROUND(v_subtotal, 2);
   v_tax_rate := COALESCE(v_order.tax_rate, 18);
-  v_tax_amount := ROUND(v_subtotal * v_tax_rate / 100, 2);
-  v_total := v_subtotal + v_tax_amount;
+  -- Final supplier/admin buying prices already include VAT. Keep the VAT
+  -- amount as a reporting breakdown and never add it to the order total.
+  v_tax_amount := CASE WHEN v_tax_rate > 0
+    THEN ROUND(v_subtotal - (v_subtotal / (1 + v_tax_rate / 100)), 2)
+    ELSE 0 END;
+  v_total := v_subtotal;
   UPDATE public.purchase_orders
      SET items = p_items,
          subtotal = v_subtotal,
@@ -343,10 +347,12 @@ BEGIN
     END LOOP;
     v_subtotal := ROUND(v_subtotal, 2);
     v_tax_rate := COALESCE(NEW.tax_rate, 18);
-    v_tax_amount := ROUND(v_subtotal * v_tax_rate / 100, 2);
+    v_tax_amount := CASE WHEN v_tax_rate > 0
+      THEN ROUND(v_subtotal - (v_subtotal / (1 + v_tax_rate / 100)), 2)
+      ELSE 0 END;
     IF NEW.subtotal IS DISTINCT FROM ROUND(v_subtotal, 2)
        OR NEW.tax_amount IS DISTINCT FROM v_tax_amount
-       OR NEW.total_amount IS DISTINCT FROM ROUND(v_subtotal, 2) + v_tax_amount THEN
+       OR NEW.total_amount IS DISTINCT FROM ROUND(v_subtotal, 2) THEN
       RAISE EXCEPTION 'Approved order totals must match the final product list';
     END IF;
   END IF;

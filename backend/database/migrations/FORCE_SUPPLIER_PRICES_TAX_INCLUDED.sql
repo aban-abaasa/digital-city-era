@@ -38,6 +38,7 @@ DECLARE
   v_tax_included BOOLEAN;
   v_subtotal NUMERIC := 0;
   v_tax_amount NUMERIC := 0;
+  v_total_amount NUMERIC := 0;
 BEGIN
   IF COALESCE(jsonb_typeof(p_items), '') <> 'array' THEN
     RAISE EXCEPTION 'Purchase order items must be a product list';
@@ -50,19 +51,10 @@ BEGIN
     v_line_total := v_quantity * v_unit_price;
     v_rate := GREATEST(0, COALESCE(NULLIF(v_item->>'tax_rate', '')::NUMERIC, p_default_tax_rate, 0));
 
-    -- Supplier order prices are always gross. TRUE is retained as the
-    -- compatibility switch used by quote approval and the existing-order
-    -- backfill; it makes every line in those orders tax-inclusive.
-    v_tax_included := CASE
-      WHEN COALESCE(p_supplier_prices_tax_included, FALSE)
-        OR LOWER(COALESCE(v_item->>'price_source', '')) = 'supplier'
-        OR (
-          NULLIF(BTRIM(COALESCE(v_item->>'price_source', '')), '') IS NULL
-          AND NULLIF(BTRIM(COALESCE(v_item->>'supplier_catalog_item_id', '')), '') IS NOT NULL
-        )
-        THEN TRUE
-      ELSE COALESCE(NULLIF(v_item->>'tax_included', '')::BOOLEAN, p_supplier_prices_tax_included, TRUE)
-    END;
+    -- Every supplier-order cost is already a gross amount. Keep the parameter
+    -- for RPC compatibility, but never use legacy line metadata to add VAT.
+    v_tax_included := TRUE;
+    v_total_amount := v_total_amount + v_line_total;
 
     IF v_tax_included AND v_rate > 0 THEN
       v_line_tax := v_line_total - (v_line_total / (1 + v_rate / 100));
@@ -70,15 +62,12 @@ BEGIN
       v_tax_amount := v_tax_amount + v_line_tax;
     ELSE
       v_subtotal := v_subtotal + v_line_total;
-      IF NOT v_tax_included AND v_rate > 0 THEN
-        v_tax_amount := v_tax_amount + (v_line_total * v_rate / 100);
-      END IF;
     END IF;
   END LOOP;
 
   subtotal := ROUND(v_subtotal, 2);
   tax_amount := ROUND(v_tax_amount, 2);
-  total_amount := ROUND(subtotal + tax_amount, 2);
+  total_amount := ROUND(v_total_amount, 2);
   RETURN NEXT;
 END;
 $$;

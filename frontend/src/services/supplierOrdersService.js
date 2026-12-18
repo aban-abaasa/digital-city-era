@@ -329,7 +329,14 @@ export const createPurchaseOrder = async (orderData) => {
     const { data: { user } } = await supabase.auth.getUser();
     const managerId = user?.id || getManagerId();
 
-    const orderItems = orderData.items || [];
+    // Every supplier-order cost is already VAT-inclusive, including an admin
+    // starting price. Normalize legacy metadata before calculating or storing
+    // the snapshot so no downstream path can add VAT on top.
+    const orderItems = (orderData.items || []).map((item) => ({
+      ...item,
+      tax_included: true,
+      supplier_price_tax_included: true,
+    }));
     const { subtotal, tax: taxAmount, total: totalAmount } = calculateSupplierOrderTotals(orderItems);
     const needsSupplierQuote = orderItems.length === 0 || orderItems.some((item) => (
       item.requires_supplier_quote || Number(item.unit_price ?? item.unitPrice ?? item.price ?? 0) <= 0
@@ -389,7 +396,7 @@ export const createPurchaseOrder = async (orderData) => {
       supplier_name:         orderData.supplierName ?? orderData.supplier_name ?? null,
        manager_id:            managerRow?.id || managerId,
        supermarket_id:        managerRow?.supermarket_id || orderData.supermarketId || orderData.supermarket_id || null,
-      items:                 orderData.items || [],
+      items:                 orderItems,
       notes:                 orderData.notes || '',
        supplier_business_profile_id: resolvedSupplierBusinessProfileId,
       expected_delivery_date: expectedDeliveryDate,
