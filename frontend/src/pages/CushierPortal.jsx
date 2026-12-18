@@ -2938,9 +2938,16 @@ const CashierPortal = () => {
             <span>{mobileCartQuantity}</span>
           </div>
           <div className={`cashier-pos-checkout-heading${showMobileCartPage ? ' is-mobile-cart-heading-hidden' : ''}`}>
-          <h3 className="text-base md:text-xl font-bold text-gray-900 flex items-center gap-2 flex-shrink-0">
-            🧾 <span>Transaction</span>
-          </h3>
+          <div className="cashier-transaction-heading-copy">
+            <span className="cashier-transaction-eyebrow">Current sale</span>
+            <h3 className="text-base md:text-xl font-bold text-gray-900 flex items-center gap-2 flex-shrink-0">
+              🧾 <span>Transaction</span>
+            </h3>
+          </div>
+          <div className="cashier-transaction-heading-actions">
+            <span className="cashier-transaction-count" aria-live="polite">
+              {mobileCartQuantity} {mobileCartQuantity === 1 ? 'item' : 'items'}
+            </span>
             <button
               type="button"
               onClick={() => setPosPanelFocus(posPanelFocus === 'basket' ? 'split' : 'basket')}
@@ -2952,9 +2959,11 @@ const CashierPortal = () => {
               <span>{posPanelFocus === 'basket' ? 'Split view' : 'Focus'}</span>
             </button>
           </div>
+          </div>
 
-          {/* Transaction Items - Compact */}
-          <div className="flex-1 space-y-2 md:space-y-3 max-h-48 md:max-h-64 overflow-y-auto mb-3 md:mb-6">
+          {/* Transaction items stay in their own scroll region so long scans do
+              not push the totals and payment controls out of the basket. */}
+          <div className="cashier-transaction-items" aria-label="Scanned products">
             {currentTransaction.items.length === 0 ? (
               <p className="text-gray-500 text-center py-6 md:py-8 text-sm">No items</p>
             ) : (
@@ -2966,7 +2975,7 @@ const CashierPortal = () => {
                   ? storedImage
                   : storedImage?.image_url || storedImage?.url || item.image_url || null;
                 return (
-                  <div key={lineId} className="flex items-center justify-between p-2 md:p-3 bg-gray-50 rounded-lg">
+                  <div key={lineId} className="cashier-transaction-item flex items-center justify-between p-2 md:p-3 bg-gray-50 rounded-lg">
                     {itemImage && (
                       <img
                         src={itemImage}
@@ -2978,7 +2987,20 @@ const CashierPortal = () => {
                     )}
                     <div className="flex-1 min-w-0">
                       <h4 className="font-medium text-gray-900 text-xs md:text-sm truncate">{item.name}</h4>
-                      <p className="text-xs md:text-sm text-gray-600">{formatUGX(itemPrice)} x {item.quantity}</p>
+                      <div className="cashier-transaction-item-pricing" aria-label={`${item.name}: unit price ${formatUGX(itemPrice)}, quantity ${item.quantity}, line total ${formatUGX(itemPrice * item.quantity)}`}>
+                        <span className="cashier-transaction-unit-price">
+                          <small>Unit price</small>
+                          <strong>{formatUGX(itemPrice)}</strong>
+                        </span>
+                        <span className="cashier-transaction-quantity">
+                          <small>Qty</small>
+                          <strong>× {item.quantity}</strong>
+                        </span>
+                        <span className="cashier-transaction-line-total">
+                          <small>Line total</small>
+                          <strong>{formatUGX(itemPrice * item.quantity)}</strong>
+                        </span>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1 md:gap-2 flex-shrink-0">
                       <button
@@ -3009,7 +3031,7 @@ const CashierPortal = () => {
 
           {/* Transaction Totals - Compact */}
           {currentTransaction.items.length > 0 && (
-            <div className="border-t pt-2 md:pt-4 space-y-2 md:space-y-3 flex-shrink-0">
+            <div className="cashier-transaction-totals border-t pt-2 md:pt-4 space-y-2 md:space-y-3 flex-shrink-0">
               {/* Subtotal and Tax */}
               <div className="space-y-1 md:space-y-2">
                 <div className="flex justify-between text-xs md:text-sm">
