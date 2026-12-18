@@ -39,7 +39,10 @@ BEGIN
                  (
                    SELECT NULLIF(sci.price_per_unit, 0)
                      FROM public.supplier_catalog_items sci
-                    WHERE sci.id = NULLIF(e.item->>'supplier_catalog_item_id', '')::UUID
+                    WHERE sci.id = CASE
+                      WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                        THEN (e.item->>'supplier_catalog_item_id')::UUID
+                    END
                     LIMIT 1
                  ),
                  (
@@ -52,7 +55,10 @@ BEGIN
                      0
                    )
                      FROM public.products p
-                    WHERE p.id = NULLIF(e.item->>'product_id', '')::UUID
+                    WHERE p.id = CASE
+                      WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                        THEN (e.item->>'product_id')::UUID
+                    END
                     LIMIT 1
                  ),
                  NULLIF(
@@ -93,7 +99,10 @@ BEGIN
                  (
                    SELECT NULLIF(sci.price_per_unit, 0)
                      FROM public.supplier_catalog_items sci
-                    WHERE sci.id = NULLIF(e.item->>'supplier_catalog_item_id', '')::UUID
+                    WHERE sci.id = CASE
+                      WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                        THEN (e.item->>'supplier_catalog_item_id')::UUID
+                    END
                     LIMIT 1
                  ),
                  (
@@ -106,7 +115,10 @@ BEGIN
                      0
                    )
                      FROM public.products p
-                    WHERE p.id = NULLIF(e.item->>'product_id', '')::UUID
+                    WHERE p.id = CASE
+                      WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                        THEN (e.item->>'product_id')::UUID
+                    END
                     LIMIT 1
                  ),
                  NULLIF(
