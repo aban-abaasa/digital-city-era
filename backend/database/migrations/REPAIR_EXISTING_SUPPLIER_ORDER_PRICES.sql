@@ -5,6 +5,8 @@
 -- inflated snapshots as inclusive but could not recover their source price.
 -- This migration resolves each line from the current supplier catalog or the
 -- linked store product cost, then recalculates manager and supplier totals.
+-- The non-cancelled filter intentionally includes approved, confirmed,
+-- received, and completed orders.
 
 DO $$
 DECLARE
@@ -21,14 +23,17 @@ BEGIN
                    jsonb_set(
                      jsonb_set(
                        jsonb_set(
-                         jsonb_set(e.item, '{unit_price}', to_jsonb(resolved.unit_price), TRUE),
-                         '{buying_price}', to_jsonb(resolved.unit_price), TRUE
+                         jsonb_set(
+                           jsonb_set(e.item, '{unit_price}', to_jsonb(resolved.unit_price), TRUE),
+                           '{buying_price}', to_jsonb(resolved.unit_price), TRUE
+                         ),
+                         '{supplier_listed_unit_price}', to_jsonb(resolved.unit_price), TRUE
                        ),
-                       '{supplier_listed_unit_price}', to_jsonb(resolved.unit_price), TRUE
+                       '{tax_included}', 'true'::jsonb, TRUE
                      ),
-                     '{tax_included}', 'true'::jsonb, TRUE
+                     '{supplier_price_tax_included}', 'true'::jsonb, TRUE
                    ),
-                   '{supplier_price_tax_included}', 'true'::jsonb, TRUE
+                   '{supplier_price_normalized}', 'true'::jsonb, TRUE
                  )
                ELSE e.item END
                ORDER BY e.ordinality
@@ -39,9 +44,30 @@ BEGIN
                  (
                    SELECT NULLIF(sci.price_per_unit, 0)
                      FROM public.supplier_catalog_items sci
-                    WHERE sci.id = CASE
-                      WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-                        THEN (e.item->>'supplier_catalog_item_id')::UUID
+                    WHERE (
+                      sci.id = CASE
+                        WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                          THEN (e.item->>'supplier_catalog_item_id')::UUID
+                      END
+                      OR (
+                        NULLIF(e.item->>'barcode', '') IS NOT NULL
+                        AND to_jsonb(sci)->>'barcode' = e.item->>'barcode'
+                      )
+                      OR (
+                        NULLIF(e.item->>'sku', '') IS NOT NULL
+                        AND to_jsonb(sci)->>'sku' = e.item->>'sku'
+                      )
+                      OR LOWER(BTRIM(COALESCE(sci.name, ''))) = LOWER(BTRIM(COALESCE(e.item->>'product_name', e.item->>'name', '')))
+                    )
+                      AND LOWER(COALESCE(e.item->>'price_source', '')) = 'supplier'
+                    ORDER BY CASE
+                      WHEN sci.id = CASE
+                        WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                          THEN (e.item->>'supplier_catalog_item_id')::UUID
+                      END THEN 0
+                      WHEN to_jsonb(sci)->>'barcode' = e.item->>'barcode' THEN 1
+                      WHEN to_jsonb(sci)->>'sku' = e.item->>'sku' THEN 2
+                      ELSE 3
                     END
                     LIMIT 1
                  ),
@@ -55,19 +81,46 @@ BEGIN
                      0
                    )
                      FROM public.products p
-                    WHERE p.id = CASE
-                      WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-                        THEN (e.item->>'product_id')::UUID
+                    WHERE p.supermarket_id = po.supermarket_id
+                      AND (
+                        p.id = CASE
+                          WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                            THEN (e.item->>'product_id')::UUID
+                        END
+                        OR (NULLIF(e.item->>'barcode', '') IS NOT NULL AND p.barcode = e.item->>'barcode')
+                        OR (NULLIF(e.item->>'sku', '') IS NOT NULL AND p.sku = e.item->>'sku')
+                        OR LOWER(BTRIM(COALESCE(p.name, ''))) = LOWER(BTRIM(COALESCE(e.item->>'product_name', e.item->>'name', '')))
+                      )
+                    ORDER BY CASE
+                      WHEN p.id = CASE
+                        WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                          THEN (e.item->>'product_id')::UUID
+                      END THEN 0
+                      WHEN p.barcode = e.item->>'barcode' THEN 1
+                      WHEN p.sku = e.item->>'sku' THEN 2
+                      ELSE 3
                     END
                     LIMIT 1
                  ),
                  NULLIF(
-                   NULLIF(COALESCE(
-                     e.item->>'supplier_listed_unit_price',
-                     e.item->>'unit_price',
-                     e.item->>'unitPrice',
-                     e.item->>'price'
-                   ), '')::NUMERIC,
+                   CASE
+                     WHEN COALESCE(NULLIF(e.item->>'supplier_price_normalized', '')::BOOLEAN, FALSE)
+                       THEN NULLIF(NULLIF(COALESCE(
+                         e.item->>'unit_price',
+                         e.item->>'unitPrice',
+                         e.item->>'price'
+                       ), '')::NUMERIC, 0)
+                     ELSE ROUND(
+                       NULLIF(NULLIF(COALESCE(
+                         e.item->>'unit_price',
+                         e.item->>'unitPrice',
+                         e.item->>'price',
+                         e.item->>'supplier_listed_unit_price'
+                       ), '')::NUMERIC, 0)
+                       / (1 + GREATEST(0, COALESCE(NULLIF(e.item->>'tax_rate', '')::NUMERIC, po.tax_rate, 18)) / 100),
+                       2
+                     )
+                   END,
                    0
                  ),
                  0
@@ -81,14 +134,17 @@ BEGIN
                    jsonb_set(
                      jsonb_set(
                        jsonb_set(
-                         jsonb_set(e.item, '{unit_price}', to_jsonb(resolved.unit_price), TRUE),
-                         '{buying_price}', to_jsonb(resolved.unit_price), TRUE
+                         jsonb_set(
+                           jsonb_set(e.item, '{unit_price}', to_jsonb(resolved.unit_price), TRUE),
+                           '{buying_price}', to_jsonb(resolved.unit_price), TRUE
+                         ),
+                         '{supplier_listed_unit_price}', to_jsonb(resolved.unit_price), TRUE
                        ),
-                       '{supplier_listed_unit_price}', to_jsonb(resolved.unit_price), TRUE
+                       '{tax_included}', 'true'::jsonb, TRUE
                      ),
-                     '{tax_included}', 'true'::jsonb, TRUE
+                     '{supplier_price_tax_included}', 'true'::jsonb, TRUE
                    ),
-                   '{supplier_price_tax_included}', 'true'::jsonb, TRUE
+                   '{supplier_price_normalized}', 'true'::jsonb, TRUE
                  )
                ELSE e.item END
                ORDER BY e.ordinality
@@ -99,9 +155,30 @@ BEGIN
                  (
                    SELECT NULLIF(sci.price_per_unit, 0)
                      FROM public.supplier_catalog_items sci
-                    WHERE sci.id = CASE
-                      WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-                        THEN (e.item->>'supplier_catalog_item_id')::UUID
+                    WHERE (
+                      sci.id = CASE
+                        WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                          THEN (e.item->>'supplier_catalog_item_id')::UUID
+                      END
+                      OR (
+                        NULLIF(e.item->>'barcode', '') IS NOT NULL
+                        AND to_jsonb(sci)->>'barcode' = e.item->>'barcode'
+                      )
+                      OR (
+                        NULLIF(e.item->>'sku', '') IS NOT NULL
+                        AND to_jsonb(sci)->>'sku' = e.item->>'sku'
+                      )
+                      OR LOWER(BTRIM(COALESCE(sci.name, ''))) = LOWER(BTRIM(COALESCE(e.item->>'product_name', e.item->>'name', '')))
+                    )
+                      AND LOWER(COALESCE(e.item->>'price_source', '')) = 'supplier'
+                    ORDER BY CASE
+                      WHEN sci.id = CASE
+                        WHEN NULLIF(e.item->>'supplier_catalog_item_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                          THEN (e.item->>'supplier_catalog_item_id')::UUID
+                      END THEN 0
+                      WHEN to_jsonb(sci)->>'barcode' = e.item->>'barcode' THEN 1
+                      WHEN to_jsonb(sci)->>'sku' = e.item->>'sku' THEN 2
+                      ELSE 3
                     END
                     LIMIT 1
                  ),
@@ -115,19 +192,46 @@ BEGIN
                      0
                    )
                      FROM public.products p
-                    WHERE p.id = CASE
-                      WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-                        THEN (e.item->>'product_id')::UUID
+                    WHERE p.supermarket_id = po.supermarket_id
+                      AND (
+                        p.id = CASE
+                          WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                            THEN (e.item->>'product_id')::UUID
+                        END
+                        OR (NULLIF(e.item->>'barcode', '') IS NOT NULL AND p.barcode = e.item->>'barcode')
+                        OR (NULLIF(e.item->>'sku', '') IS NOT NULL AND p.sku = e.item->>'sku')
+                        OR LOWER(BTRIM(COALESCE(p.name, ''))) = LOWER(BTRIM(COALESCE(e.item->>'product_name', e.item->>'name', '')))
+                      )
+                    ORDER BY CASE
+                      WHEN p.id = CASE
+                        WHEN NULLIF(e.item->>'product_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                          THEN (e.item->>'product_id')::UUID
+                      END THEN 0
+                      WHEN p.barcode = e.item->>'barcode' THEN 1
+                      WHEN p.sku = e.item->>'sku' THEN 2
+                      ELSE 3
                     END
                     LIMIT 1
                  ),
                  NULLIF(
-                   NULLIF(COALESCE(
-                     e.item->>'supplier_listed_unit_price',
-                     e.item->>'unit_price',
-                     e.item->>'unitPrice',
-                     e.item->>'price'
-                   ), '')::NUMERIC,
+                   CASE
+                     WHEN COALESCE(NULLIF(e.item->>'supplier_price_normalized', '')::BOOLEAN, FALSE)
+                       THEN NULLIF(NULLIF(COALESCE(
+                         e.item->>'unit_price',
+                         e.item->>'unitPrice',
+                         e.item->>'price'
+                       ), '')::NUMERIC, 0)
+                     ELSE ROUND(
+                       NULLIF(NULLIF(COALESCE(
+                         e.item->>'unit_price',
+                         e.item->>'unitPrice',
+                         e.item->>'price',
+                         e.item->>'supplier_listed_unit_price'
+                       ), '')::NUMERIC, 0)
+                       / (1 + GREATEST(0, COALESCE(NULLIF(e.item->>'tax_rate', '')::NUMERIC, po.tax_rate, 18)) / 100),
+                       2
+                     )
+                   END,
                    0
                  ),
                  0

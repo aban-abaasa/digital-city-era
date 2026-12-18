@@ -148,6 +148,7 @@ const PurchaseOrderQuoteEditor = ({
         unit_price: buyerPrice,
         supplier_listed_unit_price: isManager ? (item.supplier_listed_unit_price ?? null) : listedPrice,
         supplier_price_tax_included: true,
+        supplier_price_normalized: true,
         tax_rate: Number(item.tax_rate) || Number(taxRate) || 18,
         tax_included: true,
         price_source: 'supplier',

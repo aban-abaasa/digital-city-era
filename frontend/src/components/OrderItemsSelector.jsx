@@ -255,6 +255,7 @@ const OrderItemsSelector = ({
       // Both supplier listings and admin buying prices are already gross.
       tax_included: true,
       price_source: pricingMode === 'supplier_price' ? 'supplier' : 'admin',
+      supplier_price_normalized: true,
       requires_supplier_quote: requiresSupplierQuote,
       total: quantity * unitPrice,
       margin: 0,
@@ -491,6 +492,7 @@ const OrderItemsSelector = ({
       // `unit_price` is the buyer-facing gross buying price in either mode.
       tax_included: true,
       price_source: usesSupplierPrice ? 'supplier' : 'admin',
+      supplier_price_normalized: true,
       buying_price: buyingPriceForProduct,
       total: unitPriceForProduct,
       margin: unitPriceForProduct - buyingPriceForProduct,

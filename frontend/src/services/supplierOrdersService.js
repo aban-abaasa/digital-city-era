@@ -336,6 +336,7 @@ export const createPurchaseOrder = async (orderData) => {
       ...item,
       tax_included: true,
       supplier_price_tax_included: true,
+      supplier_price_normalized: true,
     }));
     const { subtotal, tax: taxAmount, total: totalAmount } = calculateSupplierOrderTotals(orderItems);
     const needsSupplierQuote = orderItems.length === 0 || orderItems.some((item) => (
