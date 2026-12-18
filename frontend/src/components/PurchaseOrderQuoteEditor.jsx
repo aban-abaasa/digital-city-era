@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FiPlus, FiTrash2, FiPackage } from 'react-icons/fi';
 import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
-import { supplierCatalogTaxForPrice } from '../utils/supplierCatalogTax';
 
 const toLine = (item = {}, mode = 'supplier') => ({
   product_id: Object.prototype.hasOwnProperty.call(item, 'product_id') ? item.product_id : (item.id || null),
@@ -15,14 +14,14 @@ const toLine = (item = {}, mode = 'supplier') => ({
   supplier_catalog_item_id: item.supplier_catalog_item_id || null,
   supplier_catalog_item_name: item.supplier_catalog_item_name || '',
   quantity: Number(item.quantity ?? item.qty ?? 1),
-  unit_price: Number(mode === 'supplier' && item.supplier_listed_unit_price != null
-    ? item.supplier_listed_unit_price
+  // The stored unit_price is the buyer-facing gross price. Keep that value
+  // when reopening an older quote instead of reviving its former net field.
+  unit_price: Number(mode === 'supplier'
+    ? item.unit_price ?? item.unitPrice ?? item.price ?? item.supplier_listed_unit_price ?? 0
     : item.unit_price ?? item.unitPrice ?? item.price ?? 0),
   tax_rate: Number(item.tax_rate) || 18,
-  tax_included: item.tax_included !== false && item.tax_included !== 'false',
-  supplier_price_tax_included: item.supplier_price_tax_included !== undefined
-    ? item.supplier_price_tax_included !== false && item.supplier_price_tax_included !== 'false'
-    : item.tax_included !== false && item.tax_included !== 'false',
+  tax_included: true,
+  supplier_price_tax_included: true,
   price_source: 'supplier',
 });
 
@@ -134,15 +133,7 @@ const PurchaseOrderQuoteEditor = ({
     }
     const normalized = items.map((item) => {
       const listedPrice = Number(item.unit_price);
-      const inputTaxIncluded = item.supplier_price_tax_included !== undefined
-        ? item.supplier_price_tax_included === true || item.supplier_price_tax_included === 'true'
-        : item.tax_included !== false && item.tax_included !== 'false';
-      const buyerPrice = isManager
-        ? listedPrice
-        : supplierCatalogTaxForPrice(listedPrice, {
-          tax_rate: Number(item.tax_rate) || Number(taxRate) || 18,
-          tax_included: inputTaxIncluded,
-        }).totalPrice;
+      const buyerPrice = listedPrice;
       return {
         product_id: item.store_product_id || item.product_id || null,
         product_name: String(item.product_name || '').trim(),
@@ -156,7 +147,7 @@ const PurchaseOrderQuoteEditor = ({
         quantity: Number(item.quantity),
         unit_price: buyerPrice,
         supplier_listed_unit_price: isManager ? (item.supplier_listed_unit_price ?? null) : listedPrice,
-        supplier_price_tax_included: inputTaxIncluded,
+        supplier_price_tax_included: true,
         tax_rate: Number(item.tax_rate) || Number(taxRate) || 18,
         tax_included: true,
         price_source: 'supplier',
@@ -182,8 +173,8 @@ const PurchaseOrderQuoteEditor = ({
           <h3 className="font-bold text-gray-900">{isManager ? 'Review supplier proposal' : 'Prepare your supply proposal'}</h3>
           <p className="mt-1 text-sm text-gray-600">
             {isManager
-              ? 'Adjust the products, quantities, and prices. The supplier tax mode is shown on each line and is included in the final order total.'
-              : 'Review the requested products and quantities. Choose whether each price includes VAT or has VAT added for the buyer.'}
+              ? 'Adjust the products, quantities, and prices. Supplier prices already include VAT, so approval keeps the quoted price as the final order total.'
+              : 'Review the requested products and quantities. The price you submit already includes VAT and is the final buyer price.'}
           </p>
         </div>
       </div>
@@ -240,29 +231,9 @@ const PurchaseOrderQuoteEditor = ({
               Unit price (UGX)
               <input type="number" min="0.01" step="any" value={item.unit_price} onChange={(event) => updateItem(index, 'unit_price', event.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900" />
             </label>
-            {isManager ? (
-              <span className="self-end pb-2 text-[11px] font-medium text-gray-500">
-                {item.supplier_price_tax_included === false ? 'Supplier entered exclusive · buyer price includes VAT' : 'Supplier price includes VAT'}
-              </span>
-            ) : (
-              <label className="text-xs font-semibold text-gray-600">
-                Price tax mode
-                <select
-                  value={item.supplier_price_tax_included === false ? 'false' : 'true'}
-                  onChange={(event) => {
-                    const included = event.target.value === 'true';
-                    setItems((current) => current.map((line, itemIndex) => itemIndex === index
-                      ? { ...line, tax_included: included, supplier_price_tax_included: included }
-                      : line));
-                    setError('');
-                  }}
-                  className="mt-1 w-full rounded-md border border-gray-300 bg-white px-2 py-2 text-sm text-gray-900"
-                >
-                  <option value="true">VAT included in price</option>
-                  <option value="false">Add VAT to price</option>
-                </select>
-              </label>
-            )}
+            <span className="self-end pb-2 text-[11px] font-medium text-gray-500">
+              VAT included in supplier price
+            </span>
             <button type="button" onClick={() => removeItem(index)} aria-label={`Remove ${item.product_name || 'product'}`} className="flex h-10 items-center justify-center rounded-md border border-red-200 text-red-600 hover:bg-red-50"><FiTrash2 /></button>
           </div>
         ))}
@@ -289,7 +260,7 @@ const PurchaseOrderQuoteEditor = ({
 
       <div className="mt-4 rounded-lg bg-gray-50 p-3 text-sm">
         <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>UGX {subtotal.toLocaleString()}</span></div>
-        <div className="mt-1 flex justify-between text-gray-600"><span>VAT in buyer total ({Number(taxRate || 0)}%)</span><span>UGX {tax.toLocaleString()}</span></div>
+        <div className="mt-1 flex justify-between text-gray-600"><span>VAT included ({Number(taxRate || 0)}%)</span><span>UGX {tax.toLocaleString()}</span></div>
         <div className="mt-2 flex justify-between border-t border-gray-200 pt-2 font-bold text-gray-900"><span>Proposed total</span><span>UGX {total.toLocaleString()}</span></div>
       </div>
 

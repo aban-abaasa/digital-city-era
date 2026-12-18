@@ -1043,7 +1043,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
           status: item.is_available === true ? 'active' : 'unlisted',
           unit: item.unit || 'unit',
           tax_rate: Number(item.tax_rate) || 18,
-          tax_included: item.tax_included !== false,
+          tax_included: true,
           season: 'year-round',
         };
       });
@@ -2875,7 +2875,7 @@ const SupplierPortal = ({ offlineWarmup = false }) => {
                           <ul className="mt-3 space-y-1 text-sm text-blue-900">
                             {order.fullOrder.supplier_quote_items.map((item, index) => (
                               <li key={`${item.product_id || item.product_name || 'quote'}-${index}`}>
-                                {item.product_name || item.name} × {item.quantity} · UGX {Number(item.unit_price || item.unitPrice || 0).toLocaleString()} each · {item.supplier_price_tax_included === false ? 'VAT added automatically' : 'VAT included'}
+                                {item.product_name || item.name} × {item.quantity} · UGX {Number(item.unit_price || item.unitPrice || 0).toLocaleString()} each · VAT included
                                 {(item.barcode || item.batch_number || item.expiry_date) && <small className="ml-2 text-gray-500">
                                   {[item.barcode ? `Barcode ${item.barcode}` : null, item.batch_number ? `Batch ${item.batch_number}` : null, item.expiry_date ? `Expires ${item.expiry_date}` : null].filter(Boolean).join(' · ')}
                                 </small>}

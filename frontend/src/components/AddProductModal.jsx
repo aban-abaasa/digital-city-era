@@ -472,9 +472,11 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
 
   const sellingPrice = Number(formData.selling_price) || 0;
   const taxRate = Number(formData.tax_rate) || 0;
-  const sellingPriceTaxIncluded = formData.tax_included == null || formData.tax_included === ''
-    ? storeTaxIncluded
-    : formData.tax_included === true || formData.tax_included === 'true';
+  const sellingPriceTaxIncluded = isSupplierMode
+    ? true
+    : formData.tax_included == null || formData.tax_included === ''
+      ? storeTaxIncluded
+      : formData.tax_included === true || formData.tax_included === 'true';
   const includedTax = taxRate > 0
     ? sellingPrice - (sellingPrice / (1 + taxRate / 100))
     : 0;
@@ -1739,20 +1741,26 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
                     <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="product-tax-mode">
                       {isSupplierMode ? 'Supply price VAT mode' : 'Selling price tax mode'}
                     </label>
-                    <select
-                      id="product-tax-mode"
-                      name="tax_included"
-                      value={formData.tax_included == null ? (isSupplierMode ? 'true' : '') : String(formData.tax_included)}
-                      onChange={handleChange}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    >
-                      {!isSupplierMode && <option value="">Use store default ({storeTaxIncluded ? 'tax included' : 'tax added'})</option>}
-                      <option value="true">{isSupplierMode ? 'VAT included in listed price (default)' : 'Tax included in this product price'}</option>
-                      <option value="false">{isSupplierMode ? 'VAT added automatically to buyer price' : 'Add tax to this product price'}</option>
-                    </select>
+                    {isSupplierMode ? (
+                      <div id="product-tax-mode" className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm font-medium text-green-800">
+                        VAT is included in the supplier price
+                      </div>
+                    ) : (
+                      <select
+                        id="product-tax-mode"
+                        name="tax_included"
+                        value={formData.tax_included == null ? '' : String(formData.tax_included)}
+                        onChange={handleChange}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="">Use store default ({storeTaxIncluded ? 'tax included' : 'tax added'})</option>
+                        <option value="true">Tax included in this product price</option>
+                        <option value="false">Add tax to this product price</option>
+                      </select>
+                    )}
                     <p className="mt-1 text-xs text-gray-500">
                       {isSupplierMode
-                        ? 'Choose how you enter the price. Buyers always see the final price with VAT included.'
+                        ? 'The amount you enter is the final amount buyers pay; VAT is not added again.'
                         : 'Choose a product-specific rule, or inherit the general setting from Store Settings.'}
                     </p>
                   </div>

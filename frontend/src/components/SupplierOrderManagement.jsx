@@ -86,9 +86,7 @@ const getOrderItemPricing = (item, defaultTaxRate = 18) => {
   const listedPrice = item?.supplier_listed_unit_price == null
     ? null
     : Number(item.supplier_listed_unit_price);
-  const supplierPriceTaxIncluded = item?.supplier_price_tax_included !== undefined
-    ? item.supplier_price_tax_included === true || item.supplier_price_tax_included === 'true'
-    : taxIncluded;
+  const supplierPriceTaxIncluded = taxIncluded;
 
   return {
     quantity,

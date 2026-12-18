@@ -1,12 +1,15 @@
 // Supplier order totals always end at a buyer-facing, tax-inclusive total.
-// Supplier lines may be entered inclusive or exclusive; exclusive lines add
-// VAT once here, while already-gross lines stay unchanged. Admin/manual buying
-// prices keep the legacy tax-added behavior unless their line explicitly says
-// tax is included.
+// Supplier prices are already gross amounts. VAT is extracted for reporting,
+// never added on top of a supplier line. Admin/manual buying prices retain the
+// legacy tax-added behavior unless their line explicitly says tax is included.
 
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
 export const lineTaxIncluded = (item) => {
+  if (item?.price_source === 'supplier') return true;
+  // Older supplier lines may not have price_source, but an explicit admin
+  // line linked to supplier stock must retain the admin price treatment.
+  if (!item?.price_source && item?.supplier_catalog_item_id) return true;
   if (item?.tax_included !== undefined && item?.tax_included !== null) {
     return item.tax_included === true || item.tax_included === 'true';
   }

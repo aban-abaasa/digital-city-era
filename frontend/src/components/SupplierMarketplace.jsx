@@ -287,7 +287,7 @@ export function SupplierCatalogTab({ userId, cacheUserId = userId }) {
             <h2 className="text-lg font-bold">Products</h2>
           </div>
           <p className="text-sm text-gray-500 mt-0.5">
-            Add and manage products you offer. Set whether VAT is included in each listed price or added separately.
+            Add and manage products you offer. VAT is included in every listed supplier price.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">

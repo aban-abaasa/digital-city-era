@@ -1,14 +1,12 @@
--- Supplier catalog and supplier quote prices can be VAT-inclusive or
--- VAT-exclusive. This migration keeps the supplier's selected tax mode on
--- each line, extracts VAT for reporting when included, and adds VAT only when
--- the supplier explicitly selected an exclusive price.
+-- Supplier catalog and supplier quote prices are buyer-facing prices with VAT
+-- already included. VAT is extracted for reporting and never added on top.
 --
 -- Run after ADD_SUPPLIER_PURCHASE_ORDER_QUOTES.sql.
 
 CREATE OR REPLACE FUNCTION public.calculate_supplier_purchase_order_totals(
   p_items JSONB,
   p_default_tax_rate NUMERIC DEFAULT 18,
-  p_supplier_prices_tax_included BOOLEAN DEFAULT FALSE
+  p_supplier_prices_tax_included BOOLEAN DEFAULT TRUE
 )
 RETURNS TABLE (
   subtotal NUMERIC,
@@ -40,13 +38,16 @@ BEGIN
     v_unit_price := COALESCE(NULLIF(COALESCE(v_item->>'unit_price', v_item->>'unitPrice', v_item->>'price'), '')::NUMERIC, 0);
     v_line_total := v_quantity * v_unit_price;
     v_rate := GREATEST(0, COALESCE(NULLIF(v_item->>'tax_rate', '')::NUMERIC, p_default_tax_rate, 0));
-    v_tax_included := COALESCE(
-      NULLIF(v_item->>'tax_included', '')::BOOLEAN,
-      LOWER(COALESCE(v_item->>'price_source', '')) = 'supplier'
-        OR NULLIF(BTRIM(COALESCE(v_item->>'supplier_catalog_item_id', '')), '') IS NOT NULL,
-      p_supplier_prices_tax_included,
-      FALSE
-    );
+    v_tax_included := CASE
+      WHEN COALESCE(p_supplier_prices_tax_included, FALSE)
+        OR LOWER(COALESCE(v_item->>'price_source', '')) = 'supplier'
+        OR (
+          NULLIF(BTRIM(COALESCE(v_item->>'price_source', '')), '') IS NULL
+          AND NULLIF(BTRIM(COALESCE(v_item->>'supplier_catalog_item_id', '')), '') IS NOT NULL
+        )
+        THEN TRUE
+      ELSE COALESCE(NULLIF(v_item->>'tax_included', '')::BOOLEAN, p_supplier_prices_tax_included, TRUE)
+    END;
 
     IF v_tax_included AND v_rate > 0 THEN
       v_line_tax := v_line_total - (v_line_total / (1 + v_rate / 100));
@@ -338,12 +339,9 @@ GRANT EXECUTE ON FUNCTION public.manager_review_purchase_order_quote_v1(UUID, TE
 
 NOTIFY pgrst, 'reload schema';
 
--- Backfill manager-approved supplier orders created before the application
--- stored the selected tax mode. Existing item prices are retained; only the
--- stored accounting totals are corrected. Payment transactions and
--- amount_paid_ugx are never rewritten. Missing tax-mode flags default to
--- inclusive for backwards compatibility. Cancelled and completed orders are
--- intentionally left untouched.
+-- Backfill existing non-cancelled supplier orders. Existing line prices are
+-- retained as the final buyer prices; only VAT reporting and stored totals are
+-- corrected. Payment transactions and amount_paid_ugx are never rewritten.
 DO $$
 DECLARE
   v_updated INTEGER := 0;
@@ -363,18 +361,9 @@ BEGIN
         COALESCE(po.tax_rate, 18),
         po.supplier_quote_status = 'accepted'
       ) totals
-      WHERE po.status IN ('approved', 'sent_to_supplier', 'confirmed', 'received')
-        AND COALESCE(po.supplier_quote_status, 'not_requested') IN ('accepted', 'not_requested')
+      WHERE COALESCE(po.status, '') <> 'cancelled'
         AND jsonb_typeof(COALESCE(po.items, '[]'::JSONB)) = 'array'
-        AND (
-          po.supplier_quote_status = 'accepted'
-          OR EXISTS (
-            SELECT 1
-              FROM jsonb_array_elements(COALESCE(po.items, '[]'::JSONB)) item
-             WHERE NULLIF(BTRIM(COALESCE(item->>'supplier_catalog_item_id', '')), '') IS NOT NULL
-                OR LOWER(COALESCE(item->>'price_source', '')) = 'supplier'
-          )
-        )
+        AND jsonb_array_length(COALESCE(po.items, '[]'::JSONB)) > 0
     )
     UPDATE public.purchase_orders po
        SET subtotal = recalculated.subtotal,
