@@ -198,8 +198,8 @@ const OrderItemsSelector = ({
 
   const adminSupplyPriceFor = (product) => (
     product.purchasing_price_source === 'supplier'
-      ? Number(product.accepted_supplier_price) || Number(product.wholesale_price) || Number(product.cost_price) || 0
-      : Number(product.wholesale_price) || Number(product.cost_price) || 0
+      ? Number(product.accepted_supplier_price) || Number(product.cost_price) || Number(product.wholesale_price) || 0
+      : Number(product.cost_price) || Number(product.wholesale_price) || 0
   );
   const priceFor = (product) => {
     if (pricingMode === 'supplier_price') {
@@ -207,18 +207,19 @@ const OrderItemsSelector = ({
       const offer = supplierOfferFor(product);
       const listedPrice = Number(offer?.price_per_unit) || 0;
       return listedPrice > 0
-        ? supplierCatalogTaxForPrice(listedPrice, offer).totalPrice
+        ? listedPrice
         : adminSupplyPriceFor(product);
     }
     const adminPrice = adminSupplyPriceFor(product);
     const offer = supplierOfferFor(product);
     const listedPrice = Number(offer?.price_per_unit) || 0;
-    return adminPrice || (listedPrice > 0 ? supplierCatalogTaxForPrice(listedPrice, offer).totalPrice : 0);
+    return adminPrice || (listedPrice > 0 ? listedPrice : 0);
   };
 
   const addSupplierCatalogItem = (catalogItem) => {
     const publishedSupplierPrice = Number(catalogItem.price_per_unit) || 0;
-    const buyerSupplierPrice = supplierCatalogTaxForPrice(publishedSupplierPrice, catalogItem).totalPrice;
+    // The supplier's listed amount is already the final VAT-inclusive cost.
+    const buyerSupplierPrice = publishedSupplierPrice;
     const unitPrice = pricingMode === 'admin_price'
       ? (Number(catalogItem.admin_buying_price) || publishedSupplierPrice)
       : buyerSupplierPrice;
