@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../services/supabase';
+import { fastCache } from '../../utils/fastConnectionCache';
 
 const REFRESH_MS = 120000; // Free-plan friendly: one refresh every 2 minutes, paused while the tab is hidden
 const DEFAULT_LIMIT = 60; // newest rows loaded per source; true totals come from the exact count
@@ -161,16 +162,19 @@ export default function useAdminOrders({ supermarketId }) {
 
   // Newest rows plus the exact total, in one request.
   const fetchWindow = useCallback(async (table, columns, scope) => {
-    const run = (cols) => scope(supabase.from(table).select(cols, { count: 'exact' }))
-      .order('created_at', { ascending: false }).limit(limit);
-    let res = await run(needsStar.current[table] ? '*' : columns);
-    if (res.error && !needsStar.current[table] && (res.error.code === '42703' || /column/i.test(res.error.message || ''))) {
-      needsStar.current[table] = true;
-      res = await run('*');
-    }
-    if (res.error) throw res.error;
-    return { rows: res.data || [], count: res.count ?? (res.data || []).length };
-  }, [limit]);
+    const key = `admin-orders-window:${table}:${supermarketId}:${limit}`;
+    return fastCache.getOrExecute(key, async () => {
+      const run = (cols) => scope(supabase.from(table).select(cols, { count: 'exact' }))
+        .order('created_at', { ascending: false }).limit(limit);
+      let res = await run(needsStar.current[table] ? '*' : columns);
+      if (res.error && !needsStar.current[table] && (res.error.code === '42703' || /column/i.test(res.error.message || ''))) {
+        needsStar.current[table] = true;
+        res = await run('*');
+      }
+      if (res.error) throw res.error;
+      return { rows: res.data || [], count: res.count ?? (res.data || []).length };
+    }, { ttl: 30_000, timeout: 30_000 });
+  }, [limit, supermarketId]);
 
   const load = useCallback(async () => {
     if (!supermarketId || inFlight.current) return;

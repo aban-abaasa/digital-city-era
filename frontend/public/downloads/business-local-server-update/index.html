@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/icons/supermarketera-192.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Supermarket and delivery management platform" />
+    <meta name="author" content="GODMINDERA ORGANISATION (U) LTD" />
+    <meta name="publisher" content="GODMINDERA ORGANISATION (U) LTD" />
+    <meta name="copyright" content="GODMINDERA ORGANISATION (U) LTD" />
+    <meta name="theme-color" content="#0f766e" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SupermartKera" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icons/supermarketera-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700;800&display=swap"
+      onload="this.onload=null;this.rel='stylesheet'"
+    />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
+    <title>Supermartkera</title>
+    <script type="module" crossorigin src="/assets/index-BKxSV1Qz.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BybOMLRQ.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      (() => {
+        const showBootFailure = () => {
+          const root = document.getElementById('root');
+          if (!root || root.childElementCount) return;
+          const screen = document.createElement('main');
+          screen.setAttribute('role', 'alert');
+          screen.style.cssText = 'box-sizing:border-box;min-height:100dvh;padding:12vh 24px 32px;background:#061510;color:#ecfdf5;font:16px system-ui,sans-serif;text-align:center';
+          screen.innerHTML = '<h1 style="color:#f5dfa0;font-size:24px">App is taking longer to start</h1><p style="max-width:32rem;margin:16px auto;line-height:1.6">Check your connection and try reloading. For offline use, first open the app while connected and let it finish loading.</p>';
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = 'Reload app';
+          button.style.cssText = 'margin-top:12px;border:0;border-radius:10px;padding:12px 20px;background:#0f766e;color:white;font:inherit;font-weight:700';
+          button.addEventListener('click', () => window.location.reload());
+          screen.appendChild(button);
+          root.replaceChildren(screen);
+        };
+        // The entry bundle is large and some installed tills run on slow mobile
+        // data. Give it time to finish before replacing the app with this retry
+        // screen.
+        window.setTimeout(showBootFailure, 30000);
+
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (window.__SUPERMARTKERA_SW_REFRESHING) return;
+            window.__SUPERMARTKERA_SW_REFRESHING = true;
+            window.location.reload();
+          });
+        }
+      })();
+    </script>
+    <script src="/runtime-config.js"></script>
+  </body>
+</html>

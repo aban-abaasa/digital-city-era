@@ -989,6 +989,7 @@
   font-weight: 600;
 }
 .cashier-pos-catalog-actions { display: flex; align-items: center; gap: 0.5rem; }
+.cashier-pos-checkout-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.45rem; }
 .cashier-pos-action {
   display: inline-flex;
   align-items: center;
@@ -1113,7 +1114,7 @@
 .cashier-pos-stock .is-low { color: #a16207; }
 .cashier-pos-stock .is-out { color: #b91c1c; }
 .cashier-pos-checkout-heading { padding-bottom: 0.75rem; border-bottom: 1px solid var(--pos-line); }
-.cashier-pos-checkout-heading > span { padding: 0.25rem 0.5rem; border: 1px solid var(--pos-line); border-radius: 999px; color: #8b6c26; font-size: 0.7rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cashier-pos-checkout-actions > span { padding: 0.25rem 0.5rem; border: 1px solid var(--pos-line); border-radius: 999px; color: #8b6c26; font-size: 0.7rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cashier-pos-cart-list { display: flex; flex-direction: column; gap: 0.5rem; max-height: 19rem; margin-bottom: 1rem; overflow: auto; }
 .cashier-pos-cart-list > p { margin: 0; color: var(--pos-muted); font-size: 0.85rem; }
 .cashier-pos-cart-item {
@@ -2083,6 +2084,37 @@ html[data-theme="dark"] .supplier-catalog-barcode { color: #a9b9ae; }
 .cashier-pos-view-toggle button.is-active { background: var(--pos-accent); color: var(--pos-accent-contrast); }
 .cashier-pos-view-toggle .cashier-pos-scan-toggle { white-space: nowrap; }
 .cashier-pos-columns.is-scan-mode { grid-template-columns: minmax(0, 1.25fr) minmax(340px, 440px); }
+.cashier-pos-focus-columns { display: grid; }
+.cashier-pos-columns.is-catalog-focus,
+.cashier-pos-columns.is-scan-mode.is-catalog-focus { grid-template-columns: minmax(0, 1fr) minmax(4.25rem, 5rem); }
+.cashier-pos-columns.is-basket-focus { grid-template-columns: minmax(4.25rem, 5rem) minmax(0, 1fr); }
+.cashier-pos-catalog-content { min-width: 0; }
+.cashier-pos-collapsed-toggle {
+  display: none;
+  width: 100%;
+  min-height: 7rem;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border: 1px dashed var(--pos-line);
+  border-radius: 0.45rem;
+  background: var(--pos-soft);
+  color: var(--pos-ink);
+  cursor: pointer;
+}
+.cashier-pos-collapsed-toggle:hover { border-color: #c4a052; background: var(--pos-panel); }
+.cashier-pos-collapsed-toggle > svg { width: 1.1rem; height: 1.1rem; color: #a17c28; }
+.cashier-pos-collapsed-toggle > span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 0.72rem; font-weight: 700; }
+.cashier-pos-collapsed-toggle > b { min-width: 1.25rem; padding: 0.15rem 0.3rem; border-radius: 999px; background: var(--pos-accent); color: var(--pos-accent-contrast); font-size: 0.66rem; text-align: center; }
+.cashier-pos-catalog.is-collapsed,
+.cashier-pos-checkout.is-collapsed { display: flex; min-width: 0; align-items: stretch; padding: 0.55rem; overflow: hidden; }
+.cashier-pos-catalog.is-collapsed > .cashier-pos-catalog-content,
+.cashier-pos-checkout.is-collapsed > :not(.cashier-pos-collapsed-toggle) { display: none; }
+.cashier-pos-catalog.is-collapsed > .cashier-pos-collapsed-toggle,
+.cashier-pos-checkout.is-collapsed > .cashier-pos-collapsed-toggle { display: flex; }
+.cashier-pos-checkout-heading.is-mobile-cart-heading-hidden { display: none; }
 .cashier-pos-scan-stage { display: flex; height: clamp(26rem, calc(100vh - 16rem), 54rem); min-height: 0; flex-direction: column; gap: 0.65rem; }
 .cashier-pos-scan-sale { flex: 0 0 auto; padding: 0.75rem 0.9rem; border: 1px solid var(--pos-line); border-radius: 0.65rem; background: var(--pos-panel); color: var(--pos-ink); box-shadow: 0 5px 18px rgba(0, 0, 0, 0.08); }
 .cashier-pos-scan-sale-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
@@ -2097,14 +2129,20 @@ html[data-theme="dark"] .supplier-catalog-barcode { color: #a9b9ae; }
 .cashier-pos-scan-sale-empty { margin: 0.55rem 0 0; color: var(--pos-muted); font-size: 0.82rem; }
 .cashier-pos-scan-stage > .h-full { min-height: 0; flex: 1 1 auto; }
 @media (max-width: 900px) {
-  .cashier-pos-columns.is-scan-mode { grid-template-columns: minmax(0, 1fr); }
+  .cashier-pos-columns.is-scan-mode,
+  .cashier-pos-columns.is-catalog-focus,
+  .cashier-pos-columns.is-basket-focus { grid-template-columns: minmax(0, 1fr); }
   .cashier-pos-scan-stage { height: clamp(22rem, 62dvh, 38rem); }
+  .cashier-pos-catalog.is-collapsed,
+  .cashier-pos-checkout.is-collapsed { display: none; }
 }
 @media (max-width: 640px) {
   .cashier-pos-catalog-actions { flex-wrap: wrap; justify-content: flex-end; }
   .cashier-pos-view-toggle { width: 100%; }
   .cashier-pos-view-toggle button { flex: 1 1 0; justify-content: center; min-height: 2.6rem; padding-inline: 0.35rem; font-size: 0.72rem; white-space: nowrap; }
   .cashier-pos-view-toggle .cashier-pos-scan-toggle { gap: 0.45rem; }
+  .cashier-pos-focus-action span { display: none; }
+  .cashier-pos-focus-action { padding-inline: 0.55rem; }
 }
 
 /* Sales waiting for payment, listed above the current basket while the cashier serves the next customer */

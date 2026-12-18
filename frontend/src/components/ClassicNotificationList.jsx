@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FiChevronDown, FiTrash2 } from 'react-icons/fi';
+import useSupabaseResilience from '../hooks/useSupabaseResilience';
+import { retryAllBlockedSupabaseMutations } from '../services/supabaseOutbox';
 import '../styles/supermartkera-portals.css';
 
 const normalizeTone = (value) => {
@@ -41,13 +43,60 @@ export default function ClassicNotificationList({
 }) {
   const [expandedId, setExpandedId] = useState(null);
   const [dismissedKeys, setDismissedKeys] = useState(() => readDismissedKeys(storageKey));
+  const resilience = useSupabaseResilience();
+
+  const supabaseStatusNotification = useMemo(() => {
+    const hasQueuedChanges = resilience.pendingOutboxCount > 0;
+    const hasBlockedChanges = resilience.blockedOutboxCount > 0;
+    let title = '';
+    let message = '';
+    let type = 'info';
+
+    if (resilience.mode === 'offline') {
+      title = 'Working offline';
+      message = 'Showing saved data. Changes stay on this device and sync automatically when the connection returns.';
+      type = 'warning';
+    } else if (resilience.mode === 'restricted') {
+      title = 'Supabase access needs attention';
+      message = 'Showing saved data. New changes are queued until Supabase access is available.';
+      type = 'warning';
+    } else if (resilience.mode === 'degraded') {
+      title = 'Supabase is temporarily degraded';
+      message = 'Showing saved data. Changes are queued and will sync automatically.';
+      type = 'warning';
+    } else if (hasBlockedChanges) {
+      title = 'Saved changes need permission review';
+      message = `${resilience.blockedOutboxCount} saved change${resilience.blockedOutboxCount === 1 ? '' : 's'} need Supabase permission review.`;
+      type = 'urgent';
+    } else if (hasQueuedChanges) {
+      title = 'Changes waiting to sync';
+      message = 'Saved changes are waiting to sync with Supabase.';
+    }
+
+    if (!message) return null;
+    return {
+      id: 'supabase-resilience-status',
+      title,
+      message,
+      time: 'Now',
+      read: true,
+      type,
+      localStatus: true,
+      canRetry: hasBlockedChanges
+    };
+  }, [resilience.mode, resilience.pendingOutboxCount, resilience.blockedOutboxCount]);
+
+  const notificationsWithStatus = useMemo(() => {
+    const source = Array.isArray(notifications) ? notifications : [];
+    return supabaseStatusNotification ? [supabaseStatusNotification, ...source] : source;
+  }, [notifications, supabaseStatusNotification]);
 
   useEffect(() => {
     setDismissedKeys(readDismissedKeys(storageKey));
   }, [storageKey]);
 
   const notificationKeyFor = (notification, index) => (getId ? getId(notification, index) : notification.id) ?? index;
-  const visibleNotifications = notifications
+  const visibleNotifications = notificationsWithStatus
     .map((notification, index) => ({ notification, index, key: notificationKeyFor(notification, index) }))
     .filter(({ key }) => !dismissedKeys.has(String(key)));
 
@@ -118,17 +167,30 @@ export default function ClassicNotificationList({
               <div id={id} className="classic-notification-detail" hidden={!isExpanded}>
                 {message && <p className="classic-notification-message">{message}</p>}
                 {renderExpanded?.(notification, index)}
-                <div className="classic-notification-delete-row">
-                  <button
-                    type="button"
-                    className="classic-notification-delete"
-                    aria-label={`Delete notification: ${titleText}`}
-                    onClick={() => dismissNotification(notification, index, key)}
-                  >
-                    <FiTrash2 aria-hidden="true" />
-                    <span>Delete notification</span>
-                  </button>
-                </div>
+                {notification.localStatus && notification.canRetry ? (
+                  <div className="classic-notification-actions">
+                    <button
+                      type="button"
+                      className="classic-notification-action is-primary"
+                      onClick={() => retryAllBlockedSupabaseMutations().catch(() => undefined)}
+                    >
+                      Retry sync
+                    </button>
+                  </div>
+                ) : null}
+                {notification.dismissible !== false && !notification.localStatus ? (
+                  <div className="classic-notification-delete-row">
+                    <button
+                      type="button"
+                      className="classic-notification-delete"
+                      aria-label={`Delete notification: ${titleText}`}
+                      onClick={() => dismissNotification(notification, index, key)}
+                    >
+                      <FiTrash2 aria-hidden="true" />
+                      <span>Delete notification</span>
+                    </button>
+                  </div>
+                ) : null}
               </div>
             </article>
           );

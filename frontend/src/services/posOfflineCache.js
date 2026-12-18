@@ -22,6 +22,10 @@ const DB_VERSION = 1;
 const STORE = 'kv';
 
 let dbPromise = null;
+const PORTAL_MEMORY_TTL_MS = 30 * 1000;
+const portalSnapshotMemory = new Map();
+const portalSnapshotReads = new Map();
+
 function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
@@ -116,13 +120,36 @@ export async function loadCatalog(supermarketId) {
 // supplier caches can coexist on a shared till without leaking between users.
 export async function savePortalSnapshot(portal, userId, section, value) {
   if (!portal || !userId || !section) return;
-  await kvSet(`portal:${portal}:${userId}:${section}`, { value, savedAt: Date.now() });
+  const key = `portal:${portal}:${userId}:${section}`;
+  const entry = { value, savedAt: Date.now() };
+  portalSnapshotMemory.set(key, { entry, cachedAt: Date.now() });
+  await kvSet(key, entry);
 }
 
 export async function loadPortalSnapshot(portal, userId, section) {
   if (!portal || !userId || !section) return null;
-  const entry = await kvGet(`portal:${portal}:${userId}:${section}`);
-  return entry && Object.prototype.hasOwnProperty.call(entry, 'value') ? entry : null;
+  const key = `portal:${portal}:${userId}:${section}`;
+  const memory = portalSnapshotMemory.get(key);
+  if (memory && Date.now() - memory.cachedAt < PORTAL_MEMORY_TTL_MS) return memory.entry;
+
+  if (portalSnapshotReads.has(key)) return portalSnapshotReads.get(key);
+  const read = kvGet(key)
+    .then((entry) => {
+      const valid = entry && Object.prototype.hasOwnProperty.call(entry, 'value') ? entry : null;
+      if (valid) portalSnapshotMemory.set(key, { entry: valid, cachedAt: Date.now() });
+      return valid;
+    })
+    .finally(() => portalSnapshotReads.delete(key));
+  portalSnapshotReads.set(key, read);
+  return read;
+}
+
+export function clearPortalSnapshotMemory(portal, userId, section) {
+  if (portal && userId && section) {
+    portalSnapshotMemory.delete(`portal:${portal}:${userId}:${section}`);
+    return;
+  }
+  portalSnapshotMemory.clear();
 }
 
 // ---- Cashier profile ----

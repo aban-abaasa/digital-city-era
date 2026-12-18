@@ -6,6 +6,7 @@ import { supabaseConfig } from '../services/supabase';
 import businessLocalServerService from '../services/businessLocalServerService';
 import { getLocalStaffSession } from '../services/localBusinessStaffService';
 import WindowsServerSetupGuide from '../components/WindowsServerSetupGuide';
+import LocalServerUpdateControl from '../components/LocalServerUpdateControl';
 import './BusinessLocalServerSetup.css';
 
 // "9:41" style countdown for the one-time pairing code
@@ -476,6 +477,14 @@ const BusinessLocalServerSetup = () => {
             </button>
           </div>
           <div className="bls-body">
+            {pairingTargets.map((business) => (
+              <LocalServerUpdateControl
+                key={`update:${business.type}:${business.id}`}
+                businessType={business.type}
+                businessId={business.id}
+                compact
+              />
+            ))}
             {nodes.length ? (
               <ul className="bls-nodes">
                 {nodes.map((node) => (

@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { compressImageFile } from '../utils/imageCompression';
+import { uploadDeduplicatedProductPhoto } from './productPhotoCache';
 
 // Same shared bucket the product photos use (AddProductModal, inventory quick photo).
 const SERVICE_PHOTO_BUCKET = 'product-photos';
@@ -13,14 +13,7 @@ export const serviceCoverImage = (service) => {
 // Direct browser -> Supabase Storage upload; returns the public URL. Does not
 // touch the product row — saveServiceImages does that.
 export const uploadServicePhoto = async (productId, file) => {
-  const compressed = await compressImageFile(file, 1280, 0.8);
-  const ext = compressed.name.split('.').pop() || 'jpg';
-  const path = `${productId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error: uploadError } = await supabase.storage
-    .from(SERVICE_PHOTO_BUCKET)
-    .upload(path, compressed, { upsert: false, cacheControl: '31536000' });
-  if (uploadError) throw uploadError;
-  return supabase.storage.from(SERVICE_PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
+  return uploadDeduplicatedProductPhoto({ file, bucket: SERVICE_PHOTO_BUCKET });
 };
 
 export const saveServiceImages = async (productId, images) => {

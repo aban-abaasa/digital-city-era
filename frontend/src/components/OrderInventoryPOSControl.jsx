@@ -14,15 +14,11 @@ import {
   FiPlus, FiTrash2, FiDollarSign, FiBarChart2, FiLock, FiAlertCircle, FiCamera, FiHash, FiUpload, FiImage, FiZap, FiChevronDown
 } from 'react-icons/fi';
 
-// Same bucket the MyBodaGuy app uploads product photos to — one shared
-// Supabase project, so a photo added from either admin surface shows up
-// everywhere `products.images` is read from.
-const PRODUCT_IMAGE_BUCKET = 'product-photos';
 import { toast } from 'react-toastify';
 import { supabase } from '../services/supabase';
 import { barcodeVariants, barcodesMatch } from '../utils/barcodeHelper';
 import { impliedDiscountPercent, withDiscountPercent, withSellingPrice, withWholesalePrice } from '../utils/wholesalePricing';
-import { compressImageFile } from '../utils/imageCompression';
+import { uploadDeduplicatedProductPhoto } from '../services/productPhotoCache';
 import { attachExistingProductImage } from '../services/productImageLibrary';
 import inventoryService, { explainProductSaveError, recordSupermarketStockLedgerEntry } from '../services/inventorySupabaseService';
 import { servicePriceLabel } from '../utils/servicePrice';
@@ -421,24 +417,15 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
 
   // Uploads to the shared product-photos bucket and points products.images at it
   const uploadProductPhoto = async (productId, file) => {
-    const compressed = await compressImageFile(file, 1280, 0.8);
-    const ext = compressed.name.split('.').pop() || 'jpg';
-    const path = `${productId}/${Date.now()}.${ext}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from(PRODUCT_IMAGE_BUCKET)
-      .upload(path, compressed, { upsert: true, cacheControl: '31536000' });
-    if (uploadError) throw uploadError;
-
-    const { data } = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(path);
+    const publicUrl = await uploadDeduplicatedProductPhoto({ file });
 
     const { error: updateError } = await supabase
       .from('products')
-      .update({ images: [data.publicUrl] })
+      .update({ images: publicUrl ? [publicUrl] : [] })
       .eq('id', productId);
     if (updateError) throw updateError;
 
-    return data.publicUrl;
+    return publicUrl;
   };
 
   // Deterministic "clean animated" placeholder for products without a photo —

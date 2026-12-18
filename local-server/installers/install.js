@@ -329,6 +329,12 @@ async function main() {
 
   const packagedAgent = join(packageRoot, 'agent');
   if (!existsSync(join(packagedAgent, 'src', 'index.js'))) throw new Error('The installer bundle is missing its sync agent files.');
+  const packagedReleaseFile = join(packageRoot, 'release.json');
+  if (!existsSync(packagedReleaseFile)) throw new Error('The installer bundle is missing its release metadata.');
+  const packagedRelease = JSON.parse(readFileSync(packagedReleaseFile, 'utf8'));
+  if (packagedRelease?.product !== 'digital-city-era-local-server' || !packagedRelease?.version) {
+    throw new Error('The installer bundle has invalid release metadata.');
+  }
   const packagedWeb = join(packageRoot, 'web');
   if (!existsSync(join(packagedWeb, 'app', 'index.html'))) throw new Error('The installer bundle is missing the built app shell. Recreate the installer ZIP after building the frontend.');
   const installedAgent = join(targetDir, 'local-server', 'agent');
@@ -336,6 +342,12 @@ async function main() {
   cpSync(packagedAgent, installedAgent, { recursive: true, errorOnExist: true, force: false });
   const installedWeb = join(targetDir, 'local-server', 'web');
   cpSync(packagedWeb, installedWeb, { recursive: true, errorOnExist: true, force: false });
+  copyFileSync(packagedReleaseFile, join(targetDir, 'local-server', 'release.json'));
+  writeFileSync(
+    join(installedWeb, '.local-server-release.json'),
+    `${JSON.stringify({ product: packagedRelease.product, version: packagedRelease.version, installedAt: new Date().toISOString() })}\n`,
+    'utf8'
+  );
   copyFileSync(join(packagedAgent, 'docker-compose.override.yml'), join(targetDir, 'docker-compose.local-business.yml'));
   if (edition === 'lite') {
     copyFileSync(join(packagedAgent, 'docker-compose.lite.yml'), join(targetDir, 'docker-compose.lite.yml'));

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { mockService } from '../services/mockData';
-import { supabaseConfig } from '../services/supabase';
+import { auth, supabaseConfig } from '../services/supabase';
 import { clearLocalStaffSession, getLocalStaffSession } from '../services/localBusinessStaffService';
 
 const AuthContext = createContext({});
@@ -41,10 +41,17 @@ export const AuthProvider = ({ children }) => {
           setTimeout(() => reject(new Error('Auth check timeout')), 3000)
         );
         
-        const currentUser = await Promise.race([
-          mockService.getCurrentUser(),
+        const identity = await Promise.race([
+          auth.getCurrentIdentity(),
           timeoutPromise
         ]);
+        // Keep the demo/localStorage fallback for unauthenticated demo builds,
+        // but use the shared Supabase identity/profile promise whenever a real
+        // session exists. This prevents every provider/guard from repeating
+        // the same Auth and users-table reads.
+        const currentUser = identity?.authUser
+          ? (identity.profile || identity.authUser)
+          : await mockService.getCurrentUser();
         const normalizedUser = normalizeUser(currentUser);
         setUser(normalizedUser);
         setCustomer(normalizedUser);
@@ -55,6 +62,17 @@ export const AuthProvider = ({ children }) => {
       }
     };
     checkUser();
+
+    if (supabaseConfig.localBusinessServer) return undefined;
+    const { data: listener } = auth.onAuthStateChange((event) => {
+      if (!['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED', 'TOKEN_REFRESHED'].includes(event)) return;
+      // Supabase documents keeping auth callbacks synchronous. Defer the
+      // profile read until after the auth event has finished propagating.
+      window.setTimeout(() => {
+        checkUser();
+      }, 0);
+    });
+    return () => listener?.subscription?.unsubscribe?.();
   }, []);
 
   // Simplified demo authentication functions

@@ -57,7 +57,13 @@ services:
     restart: unless-stopped
     depends_on:
       - api-gw
+    # The agent can update only the static app shell and its rollback folders.
+    # It has no Docker socket and this mount never includes Supabase volumes
+    # or either environment file.
+    volumes:
+      - ./local-server/web:/var/lib/local-web
     environment:
+      LOCAL_WEB_ROOT: /var/lib/local-web
       LOCAL_SUPABASE_URL: http://kong:8000
       LOCAL_SUPABASE_ANON_KEY: ${ANON_KEY:?Set ANON_KEY in the Supabase .env file}
       LOCAL_SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?Set SERVICE_ROLE_KEY in the Supabase .env file}

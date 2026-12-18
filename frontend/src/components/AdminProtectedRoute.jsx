@@ -1,6 +1,6 @@
 import React, { cloneElement, useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { supabase } from '../services/supabase';
+import { auth } from '../services/supabase';
 import { getCachedAuthUserId, getCachedIdentity, isNetworkFailure } from '../services/posOfflineCache';
 
 const AdminProtectedRoute = ({ children }) => {
@@ -40,11 +40,13 @@ const AdminProtectedRoute = ({ children }) => {
     }
 
     try {
-      const sessionCheck = supabase.auth.getSession();
+      const sessionCheck = auth.getCurrentIdentity();
       const sessionTimeout = new Promise((_, reject) => {
         window.setTimeout(() => reject(new Error('Authentication check timed out')), 5000);
       });
-      const { data: { session }, error } = await Promise.race([sessionCheck, sessionTimeout]);
+      const identity = await Promise.race([sessionCheck, sessionTimeout]);
+      const session = identity?.authUser ? { user: identity.authUser } : null;
+      const error = identity?.error || null;
       const backendUnreachable = !navigator.onLine || isNetworkFailure(error);
 
       if (session?.user && !error) {

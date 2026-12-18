@@ -79,7 +79,8 @@ Storage configuration before promising file uploads. See the official
   `backend/database/migrations/ADD_RECEIPT_QR_AND_OFFLINE_STORE_PAGE.sql`, and
   `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` to the cloud project. Supplier
   support also needs `ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql` followed by
-  `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`. The customer setup
+  `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`, then
+  `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql`. The customer setup
   page checks readiness and directs customers to support if platform setup is
   missing. The shared cloud project must already
   have the Digital City Era `public.products` and `public.inventory` tables;
@@ -117,7 +118,8 @@ Storage configuration before promising file uploads. See the official
   are stored on the shared local node, reduce local stock atomically, print a
   receipt, and sync to cloud transactions when the platform administrator has
   enabled cloud sync and internet returns. Other app schemas, TLS, backup, and
-  update/rollback remain to be built.
+  update/rollback are not part of the business data plane. App-shell updates
+  are available through the owner-controlled update channel described below.
 - Digital City Era's cashier PWA caches the app and a business's product
   catalog/profile on each device, and queues cash sales in IndexedDB. It sends
   queued sales directly to the configured Supabase endpoint when reachable.
@@ -135,8 +137,31 @@ reconnection; both editions support local catalog edits, stock corrections,
 cash sales, and durable receipt history.
 The server catalog is scoped to the paired store and never suggests products
 from other stores. It is not a complete offline business system: other app
-workflows, full app schemas, TLS, backup, and update/rollback are still missing.
-Wallet payments still need the internet.
+workflows, full app schemas, TLS, and backup/restore are still missing. Wallet
+payments still need the internet.
+
+## Safe updates from the online Admin page
+
+The owner-facing Admin page publishes the current app-shell release and has an
+**Update local servers** button. It creates a cloud update request for every
+active paired node. A new local agent polls that request only when internet is
+available, verifies the HTTPS manifest checksum and every file checksum, stages
+the app, and atomically swaps only the static `web/app` directory. Two previous
+app folders are retained for rollback. Runtime configuration, `.env` files,
+Docker Compose data, PostgreSQL, Storage, receipts, staff accounts, and queued
+sales are not part of the update payload.
+
+The update agent has no Docker socket and the update migration contains no SQL
+or Docker-volume operation. A failed download or failed promotion leaves the
+current app in place; a promotion failure restores the previous app before the
+request is marked failed.
+
+An installation made with an older ZIP cannot receive this control message
+because its old agent does not know the update protocol. Those hosts need one
+supervised bootstrap using the published `business-local-server-updater.zip`.
+That bridge stops only the local app and sync agent, backs up the old app and
+agent, installs the updater-capable files, and restores them if startup fails.
+Once it completes, later updates are one click from the online Admin page.
 
 ## What the Supabase installer does
 
@@ -253,9 +278,9 @@ business node. Build an explicit business-scoped sync protocol:
    Supabase client constructors still need an app-wide audit. Serve the local
    app and API through a supported secure origin.
 5. Expand the cross-platform business-server preview into a production
-   installer: add the versioned app schema, HTTPS/certificate enrollment,
-   backup/restore, and update/rollback. The current
-   package pins Supabase, includes the app shell, creates unique local keys,
+   installer: add the versioned app schema, HTTPS/certificate enrollment, and
+   database/file backup and restore. The package now has a verified app-shell
+   update channel with rollback folders; it also pins Supabase, includes the app shell, creates unique local keys,
    binds the app/API to one LAN address, and blocks database/Studio host ports.
 6. Verify one-business isolation, offline LAN operation, cloud reconnection,
    duplicate retries, concurrent stock changes, auth expiry, update/rollback,

@@ -1,11 +1,12 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   FiCalendar, FiCheck, FiChevronDown, FiExternalLink, FiImage, FiMapPin, FiPackage, FiServer, FiShoppingBag,
-  FiTrash2, FiUpload, FiUsers, FiHardDrive
+  FiTrash2, FiUpload, FiUsers, FiHardDrive, FiRefreshCw
 } from 'react-icons/fi';
 import { supabase } from '../../services/supabase';
 import { reverseGeocodeCountry } from '../../vendor/mybodaguy/services/geocodeService';
 import ReceiptPrivacyPinSettings from '../ReceiptPrivacyPinSettings';
+import LocalServerUpdateControl from '../LocalServerUpdateControl';
 import './AdminStoreSettings.css';
 
 // Leaflet only loads when someone actually opens the map editor.
@@ -20,6 +21,12 @@ const OFFLINE_INSTALLERS = [
   { href: '/downloads/business-local-server-2gb-ram-lite-40gb-disk.zip', title: '2 GB Lite · 40 GB disk', detail: 'Lite features with more disk space' },
   { href: '/downloads/business-local-server-4gb-ram-full-40gb-disk.zip', title: '4 GB Full · 40 GB disk', detail: 'Full services with team chat' },
 ];
+
+const OFFLINE_UPDATE_BRIDGE = {
+  href: '/downloads/business-local-server-updater.zip',
+  title: 'One-time update bridge',
+  detail: 'For servers installed with an older ZIP',
+};
 
 const readAsDataUrl = (file) => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -684,6 +691,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
       </Section>
 
       <Section id="offline-downloads" title="Offline server ZIPs" hint="Download an installer here, then create a one-time pairing code in offline server settings. Downloaded ZIPs are kept on this device and remain available during Supabase outages or internet loss.">
+        <LocalServerUpdateControl businessType="supermarket" businessId={supermarketId} />
         <div className="ass-offline-downloads">
           {OFFLINE_INSTALLERS.map((item) => (
             <a key={item.href} href={item.href} download className="ass-offline-download">
@@ -691,6 +699,10 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
               <span><b>{item.title}</b><small>{item.detail}</small><small>Download ZIP</small></span>
             </a>
           ))}
+          <a href={OFFLINE_UPDATE_BRIDGE.href} download className="ass-offline-download">
+            <FiRefreshCw aria-hidden="true" />
+            <span><b>{OFFLINE_UPDATE_BRIDGE.title}</b><small>{OFFLINE_UPDATE_BRIDGE.detail}</small><small>Download ZIP</small></span>
+          </a>
         </div>
       </Section>
     </div>

@@ -15,21 +15,21 @@ class FastConnectionCache {
    * If request is already in flight, return the existing promise
    */
   async executeWithDedup(key, asyncFn) {
-    // If request already pending, return existing promise
-    if (this.pendingRequests.has(key)) {
-      return this.pendingRequests.get(key);
-    }
+    return this._run(key, asyncFn);
+  }
 
-    // Execute request and cache the promise
-    const promise = asyncFn()
+  _run(key, asyncFn) {
+    if (this.pendingRequests.has(key)) return this.pendingRequests.get(key);
+
+    const promise = Promise.resolve()
+      .then(asyncFn)
       .then(result => {
         this.cache.set(key, result);
-        this.pendingRequests.delete(key);
+        this.requestTimestamps.set(key, Date.now());
         return result;
       })
-      .catch(error => {
+      .finally(() => {
         this.pendingRequests.delete(key);
-        throw error;
       });
 
     this.pendingRequests.set(key, promise);
@@ -51,32 +51,24 @@ class FastConnectionCache {
 
     // Check cache
     const cached = this.cache.get(key);
-    if (cached) {
+    if (this.cache.has(key)) {
       const age = Date.now() - (this.requestTimestamps.get(key) || 0);
       if (age < ttl) {
         return cached;
       }
       this.cache.delete(key);
+      this.requestTimestamps.delete(key);
     }
 
-    // Execute with timeout
-    return new Promise((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        reject(new Error(`Request timeout: ${timeout}ms`));
-      }, timeout);
+    const request = this._run(key, asyncFn);
+    if (!timeout || timeout <= 0) return request;
 
-      asyncFn()
-        .then(result => {
-          clearTimeout(timeoutId);
-          this.cache.set(key, result);
-          this.requestTimestamps.set(key, Date.now());
-          resolve(result);
-        })
-        .catch(error => {
-          clearTimeout(timeoutId);
-          reject(error);
-        });
-    });
+    return Promise.race([
+      request,
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error(`Request timeout: ${timeout}ms`)), timeout);
+      })
+    ]);
   }
 
   /**
@@ -125,6 +117,13 @@ class FastConnectionCache {
       this.cache.clear();
       this.requestTimestamps.clear();
     }
+  }
+
+  clearPrefix(prefix) {
+    if (!prefix) return;
+    [...this.cache.keys()].forEach(key => {
+      if (String(key).startsWith(prefix)) this.clear(key);
+    });
   }
 
   /**

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { supabase } from '../services/supabase';
-import { supabaseConfig } from '../services/supabase';
+import { auth, supabase, supabaseConfig } from '../services/supabase';
 import { getLocalStaffSession } from '../services/localBusinessStaffService';
 import { getCachedAuthUserId, getCachedIdentity, saveCachedIdentity, clearCachedIdentity, isNetworkFailure } from '../services/posOfflineCache';
 
@@ -42,7 +41,6 @@ const REDIRECT_LOOP_KEY = 'role_protected_redirect_guard';
 const REDIRECT_LOOP_WINDOW_MS = 8000;
 const REDIRECT_LOOP_MAX = 4;
 const ROLE_SESSION_CHECK_TIMEOUT_MS = 5000;
-const ROLE_LOOKUP_TIMEOUT_MS = 6000;
 
 const withTimeout = (request, timeoutMs, message) => new Promise((resolve, reject) => {
   const timeout = window.setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -116,11 +114,13 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
           return;
         }
 
-        const { data: { session }, error: sessionError } = await withTimeout(
-          () => supabase.auth.getSession(),
+        const identity = await withTimeout(
+          () => auth.getCurrentIdentity(),
           ROLE_SESSION_CHECK_TIMEOUT_MS,
           'Authentication check timed out'
         );
+        const session = identity?.authUser ? { user: identity.authUser } : null;
+        const sessionError = null;
         console.log('[ROLE-GUARD] path=', location.pathname, 'session user=', session?.user?.email || null, 'sessionError=', sessionError || null);
 
         // No connection (or backend unreachable) is not the same as signed
@@ -152,15 +152,8 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
         // time link to auth either via auth_id (older trigger) or by using
         // auth.users.id as users.id directly (newer trigger), so match
         // either rather than assuming one convention.
-        let { data: userRow, error: userError } = await withTimeout(
-          () => supabase
-            .from('users')
-            .select('id, email, full_name, role, is_active, supermarket_id')
-            .or(`auth_id.eq.${session.user.id},id.eq.${session.user.id}`)
-            .maybeSingle(),
-          ROLE_LOOKUP_TIMEOUT_MS,
-          'User role lookup timed out'
-        );
+        let userRow = identity?.profile || null;
+        let userError = null;
 
         // If user doesn't exist in users table, create them automatically
         if (!userRow && !userError) {
@@ -185,6 +178,7 @@ const RoleProtectedRoute = ({ children, minLevel, exactRoles, allowSupplierTeam 
             console.error('[ROLE-GUARD] Failed to auto-create user:', insertError);
           } else {
             userRow = newUser;
+            auth.getCurrentIdentity({ force: true }).catch(() => undefined);
             console.log('[ROLE-GUARD] User auto-created successfully:', userRow);
           }
         }

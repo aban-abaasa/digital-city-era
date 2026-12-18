@@ -5,7 +5,7 @@ import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import './index.css';
 import App from './App';
-import SupabaseResilienceBanner from './components/SupabaseResilienceBanner';
+import SupabaseResilienceMonitor from './components/SupabaseResilienceMonitor';
 
 // Informational pop-ups ("Loading...", "connection established") are noise on every page; silence them app-wide.
 // Success, warning and error toasts still show.
@@ -15,7 +15,7 @@ const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
   <React.StrictMode>
     <BrowserRouter>
-      <SupabaseResilienceBanner />
+      <SupabaseResilienceMonitor />
       <App />
       <ToastContainer
         position="top-right"

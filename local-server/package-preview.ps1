@@ -5,6 +5,7 @@ $projectRoot = Split-Path -Parent $localServerRoot
 $stageId = [Guid]::NewGuid().ToString('N')
 $stageRoot = Join-Path ([System.IO.Path]::GetTempPath()) "dce-local-server-package-$stageId"
 $stagedPackage = Join-Path $stageRoot 'local-server'
+$stagedUpdater = Join-Path $stageRoot 'local-server-updater'
 $downloadsDirectory = Join-Path $projectRoot 'frontend\public\downloads'
 $cloudMigrationsDirectory = Join-Path $projectRoot 'frontend\public\local-server-migrations'
 $profiles = @(
@@ -13,10 +14,21 @@ $profiles = @(
   [pscustomobject]@{ Id = '4gb-full-40gb-disk'; Edition = 'full'; MinimumMemoryGB = 4; MinimumDiskGB = 40; Archive = 'business-local-server-4gb-ram-full-40gb-disk.zip' }
 )
 $frontendDist = Join-Path $projectRoot 'frontend\dist'
+$frontendDistFull = [System.IO.Path]::GetFullPath($frontendDist).TrimEnd('\')
 $distMigrationsDirectory = Join-Path $frontendDist 'local-server-migrations'
+$releaseFile = Join-Path $localServerRoot 'release.json'
+$updatePublicDirectory = Join-Path $projectRoot 'frontend\public\downloads\business-local-server-update'
+$updateManifestFile = Join-Path $projectRoot 'frontend\public\downloads\business-local-server-update-manifest.json'
 
 if (-not (Test-Path -LiteralPath (Join-Path $frontendDist 'index.html'))) {
   throw 'Build the frontend first (npm run build in frontend); the installer bundle includes its offline-capable app shell.'
+}
+if (-not (Test-Path -LiteralPath $releaseFile)) {
+  throw 'The local-server release metadata file is missing.'
+}
+$release = Get-Content -LiteralPath $releaseFile -Raw | ConvertFrom-Json
+if ($release.product -ne 'digital-city-era-local-server' -or [string]::IsNullOrWhiteSpace([string]$release.version)) {
+  throw 'The local-server release metadata is invalid.'
 }
 
 New-Item -ItemType Directory -Path $stagedPackage -Force | Out-Null
@@ -42,7 +54,9 @@ $migrationFiles = @(
   'ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql',
   # Supplier-company pairing and read-only store-inventory snapshots
   'ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql',
-  'ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql'
+  'ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql',
+  # Owner-triggered, app-only updates with local rollback protection
+  'ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql'
 )
 foreach ($migrationFile in $migrationFiles) {
   $migrationPath = Join-Path $projectRoot "backend\database\migrations\$migrationFile"
@@ -56,6 +70,7 @@ try {
   Copy-Item -LiteralPath (Join-Path $localServerRoot 'agent') -Destination $stagedPackage -Recurse
   Copy-Item -LiteralPath (Join-Path $localServerRoot 'installers') -Destination $stagedPackage -Recurse
   Copy-Item -LiteralPath (Join-Path $localServerRoot 'web') -Destination $stagedPackage -Recurse
+  Copy-Item -LiteralPath $releaseFile -Destination (Join-Path $stagedPackage 'release.json') -Force
   New-Item -ItemType Directory -Path (Join-Path $stagedPackage 'web\app') -Force | Out-Null
   Get-ChildItem -LiteralPath $frontendDist -Force |
     Where-Object { $_.Name -ne 'downloads' } |
@@ -63,8 +78,79 @@ try {
   Copy-Item -LiteralPath (Join-Path $localServerRoot 'INSTALL_PREVIEW.md') -Destination $stagedPackage
   $distDownloads = Join-Path $frontendDist 'downloads'
   New-Item -ItemType Directory -Path $distDownloads -Force | Out-Null
-  $profilePath = Join-Path $stagedPackage 'install-profile.json'
   $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+  # Publish a content-addressed app-shell release for already-installed nodes.
+  # runtime-config.js and any prior download artifacts are deliberately excluded:
+  # the former is per-installation and the latter are not part of the app shell.
+  if (Test-Path -LiteralPath $updatePublicDirectory) {
+    Remove-Item -LiteralPath $updatePublicDirectory -Recurse -Force
+  }
+  New-Item -ItemType Directory -Path $updatePublicDirectory -Force | Out-Null
+  $updateFiles = @()
+  $updateFiles += Get-ChildItem -LiteralPath $frontendDist -File |
+    Where-Object { $_.Name -ne 'runtime-config.js' }
+  foreach ($publicDirectory in (Get-ChildItem -LiteralPath $frontendDist -Directory |
+      Where-Object { $_.Name -notin @('assets', 'downloads') })) {
+    $updateFiles += Get-ChildItem -LiteralPath $publicDirectory.FullName -File -Recurse
+  }
+  $assetManifestPath = Join-Path $frontendDist 'asset-manifest.json'
+  if (Test-Path -LiteralPath $assetManifestPath) {
+    $assetManifest = Get-Content -LiteralPath $assetManifestPath -Raw | ConvertFrom-Json
+    foreach ($assetPath in $assetManifest.files) {
+      $assetRelativePath = ([string]$assetPath).TrimStart('/').Replace('/', '\')
+      $assetFile = Join-Path $frontendDist $assetRelativePath
+      if (Test-Path -LiteralPath $assetFile) {
+        $updateFiles += Get-Item -LiteralPath $assetFile
+      }
+    }
+  }
+  $manifestFiles = @()
+  foreach ($updateFile in $updateFiles) {
+    $relativePath = $updateFile.FullName.Substring($frontendDistFull.Length).TrimStart('\').Replace('\', '/')
+    $destination = Join-Path $updatePublicDirectory $relativePath
+    New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+    Copy-Item -LiteralPath $updateFile.FullName -Destination $destination -Force
+    $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifestFiles += [ordered]@{ path = $relativePath; size = [int64]$updateFile.Length; sha256 = $hash }
+  }
+  $manifest = [ordered]@{
+    product = 'digital-city-era-local-server'
+    version = [string]$release.version
+    updateProtocol = 1
+    basePath = '/downloads/business-local-server-update/'
+    files = $manifestFiles
+  } | ConvertTo-Json -Depth 5 -Compress
+  [System.IO.File]::WriteAllText($updateManifestFile, $manifest, $utf8NoBom)
+  $distUpdateDirectory = Join-Path $distDownloads 'business-local-server-update'
+  New-Item -ItemType Directory -Path $distUpdateDirectory -Force | Out-Null
+  Get-ChildItem -LiteralPath $updatePublicDirectory -Force |
+    Copy-Item -Destination $distUpdateDirectory -Recurse -Force
+  Copy-Item -LiteralPath $updateManifestFile -Destination (Join-Path $distDownloads 'business-local-server-update-manifest.json') -Force
+
+  # Existing installations need one supervised bootstrap because their old
+  # sync agent cannot understand an update request yet. The bridge only swaps
+  # the app shell/agent and keeps .env files and Docker volumes in place.
+  New-Item -ItemType Directory -Path $stagedUpdater -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $localServerRoot 'agent') -Destination $stagedUpdater -Recurse
+  Copy-Item -LiteralPath $releaseFile -Destination (Join-Path $stagedUpdater 'release.json') -Force
+  New-Item -ItemType Directory -Path (Join-Path $stagedUpdater 'installers') -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $localServerRoot 'installers\update-existing.js') -Destination (Join-Path $stagedUpdater 'installers') -Force
+  Copy-Item -LiteralPath (Join-Path $localServerRoot 'installers\update-existing-windows.cmd') -Destination (Join-Path $stagedUpdater 'installers') -Force
+  New-Item -ItemType Directory -Path (Join-Path $stagedUpdater 'web\app') -Force | Out-Null
+  foreach ($updateFile in $updateFiles) {
+    $relativePath = $updateFile.FullName.Substring($frontendDistFull.Length).TrimStart('\').Replace('\', '/')
+    $destination = Join-Path (Join-Path $stagedUpdater 'web\app') $relativePath
+    New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+    Copy-Item -LiteralPath $updateFile.FullName -Destination $destination -Force
+  }
+  $updaterArchive = Join-Path $downloadsDirectory 'business-local-server-updater.zip'
+  Compress-Archive -Path $stagedUpdater -DestinationPath $updaterArchive -CompressionLevel Optimal -Force
+  Copy-Item -LiteralPath $updaterArchive -Destination (Join-Path $distDownloads 'business-local-server-updater.zip') -Force
+  Get-FileHash -LiteralPath $updaterArchive -Algorithm SHA256 | Format-List
+  Write-Output "Created $updaterArchive"
+
+  $profilePath = Join-Path $stagedPackage 'install-profile.json'
   foreach ($profile in $profiles) {
     $profileJson = [ordered]@{
       id = $profile.Id

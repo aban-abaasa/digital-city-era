@@ -1,4 +1,5 @@
 import './local-auth-server.js';
+import { applyVerifiedWebUpdate, readCurrentVersion } from './update-manager.js';
 
 const requiredEnvironment = [
   'LOCAL_SUPABASE_URL',
@@ -52,6 +53,7 @@ if (supplierNodeId && (!UUID_PATTERN.test(supplierNodeId)
 
 let running = false;
 let stopped = false;
+let updateRunning = false;
 
 async function request(baseUrl, key, path, { method = 'GET', body, prefer } = {}) {
   const headers = {
@@ -83,6 +85,64 @@ async function rpc(functionName, parameters) {
     method: 'POST',
     body: parameters,
   });
+}
+
+async function reportServerUpdate(updateId, status, previousVersion, currentVersion, errorMessage) {
+  try {
+    await rpc('report_business_local_server_update', {
+      p_node_id: nodeId,
+      p_node_secret: nodeSecret,
+      p_update_id: updateId,
+      p_status: status,
+      p_previous_version: previousVersion || null,
+      p_current_version: currentVersion || null,
+      p_error_message: errorMessage || null,
+    });
+  } catch (error) {
+    console.warn(`[local-sync] could not report server update ${updateId}:`, error.message);
+  }
+}
+
+async function processServerUpdates() {
+  if (updateRunning) return 0;
+  updateRunning = true;
+  try {
+    const result = await rpc('get_business_local_server_updates', {
+      p_node_id: nodeId,
+      p_node_secret: nodeSecret,
+    });
+    if (!result?.success) throw new Error(result?.error || 'Cloud rejected the local server update request.');
+
+    let processed = 0;
+    for (const update of result.updates || []) {
+      const previousVersion = await readCurrentVersion();
+      await reportServerUpdate(update.updateId, 'downloading', previousVersion, null, null);
+      try {
+        await reportServerUpdate(update.updateId, 'installing', previousVersion, null, null);
+        const installed = await applyVerifiedWebUpdate(update);
+        await reportServerUpdate(
+          update.updateId,
+          installed.status === 'skipped' ? 'skipped' : 'active',
+          installed.previousVersion,
+          installed.version,
+          null
+        );
+        console.info(`[local-sync] local app update ${installed.status}: ${installed.previousVersion} -> ${installed.version}`);
+      } catch (error) {
+        await reportServerUpdate(update.updateId, 'failed', previousVersion, previousVersion, error.message);
+        console.warn(`[local-sync] local app update failed; existing app was kept:`, error.message);
+      }
+      processed += 1;
+    }
+    return processed;
+  } catch (error) {
+    // A legacy installation may not have the update-control migration yet.
+    // Update polling must never stop ordinary sales/catalog synchronization.
+    console.warn('[local-sync] update check skipped; normal sync will continue:', error.message);
+    return 0;
+  } finally {
+    updateRunning = false;
+  }
 }
 
 async function pushLocalEvents() {
@@ -456,6 +516,7 @@ async function syncOnce() {
   if (running || stopped) return;
   running = true;
   try {
+    await processServerUpdates();
     const [pushed, pulled, supplierSnapshot] = await Promise.all([
       pushLocalEvents(),
       pullCloudEvents(),

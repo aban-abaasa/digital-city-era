@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../services/supabase';
 import { getBusinessWalletBalance } from '../../services/icanWalletService';
+import { fastCache } from '../../utils/fastConnectionCache';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REFRESH_MS = 60000; // Free-plan friendly: one refresh a minute, paused while the tab is hidden
@@ -90,51 +91,56 @@ export default function useAdminDashboardData({ supermarketId, businessProfileId
         });
       };
 
-      const jobs = {
-        sales: fetchAllRows(() => supabase
-          .from('transactions')
-          .select('id, total_amount, created_at, status')
-          .eq('supermarket_id', supermarketId)
-          .gte('created_at', since.toISOString())
-          .order('created_at', { ascending: false })),
-        products: headCount('products', (q) => q.eq('supermarket_id', supermarketId).eq('is_active', true)),
-        inventory: fetchAllRows(() => supabase
-          .from('inventory')
-          .select('id, current_stock, minimum_stock, product:products(name)')
-          .eq('supermarket_id', supermarketId)
-          .order('id')),
-        managers: headCount('users', (q) => q.eq('supermarket_id', supermarketId).eq('role', 'manager')),
-        cashiers: headCount('users', (q) => q.eq('supermarket_id', supermarketId).eq('role', 'cashier')),
-        customers: headCount('users', (q) => q.eq('supermarket_id', supermarketId).eq('role', 'customer')),
-        suppliers: headCount('supplier_applications', (q) => q.eq('supermarket_id', supermarketId).eq('status', 'approved')),
-        purchaseOrders: fetchAllRows(() => supabase
-          .from('purchase_orders')
-          .select('id, status, total_amount, created_at')
-          .eq('supermarket_id', supermarketId)
-          .gte('created_at', since.toISOString())
-          .order('id')),
-        bookings: fetchAllRows(() => supabase
-          .from('service_bookings')
-          .select('id, status, booking_date')
-          .eq('supermarket_id', supermarketId)
-          .in('status', ['requested', 'confirmed'])
-          .gte('booking_date', todayISO)
-          .order('id')),
-        wallet: businessProfileId ? getBusinessWalletBalance(businessProfileId) : Promise.resolve(null)
-      };
+      const dashboardKey = `admin-dashboard:${supermarketId}:${businessProfileId || 'none'}`;
+      const { out, errors: readErrors } = await fastCache.getOrExecute(dashboardKey, async () => {
+        const jobs = {
+          sales: fetchAllRows(() => supabase
+            .from('transactions')
+            .select('id, total_amount, created_at, status')
+            .eq('supermarket_id', supermarketId)
+            .gte('created_at', since.toISOString())
+            .order('created_at', { ascending: false })),
+          products: headCount('products', (q) => q.eq('supermarket_id', supermarketId).eq('is_active', true)),
+          inventory: fetchAllRows(() => supabase
+            .from('inventory')
+            .select('id, current_stock, minimum_stock, product:products(name)')
+            .eq('supermarket_id', supermarketId)
+            .order('id')),
+          managers: headCount('users', (q) => q.eq('supermarket_id', supermarketId).eq('role', 'manager')),
+          cashiers: headCount('users', (q) => q.eq('supermarket_id', supermarketId).eq('role', 'cashier')),
+          customers: headCount('users', (q) => q.eq('supermarket_id', supermarketId).eq('role', 'customer')),
+          suppliers: headCount('supplier_applications', (q) => q.eq('supermarket_id', supermarketId).eq('status', 'approved')),
+          purchaseOrders: fetchAllRows(() => supabase
+            .from('purchase_orders')
+            .select('id, status, total_amount, created_at')
+            .eq('supermarket_id', supermarketId)
+            .gte('created_at', since.toISOString())
+            .order('id')),
+          bookings: fetchAllRows(() => supabase
+            .from('service_bookings')
+            .select('id, status, booking_date')
+            .eq('supermarket_id', supermarketId)
+            .in('status', ['requested', 'confirmed'])
+            .gte('booking_date', todayISO)
+            .order('id')),
+          wallet: businessProfileId ? getBusinessWalletBalance(businessProfileId) : Promise.resolve(null)
+        };
 
-      const keys = Object.keys(jobs);
-      const settled = await Promise.allSettled(keys.map((k) => jobs[k]));
-      const out = {};
-      const errors = [];
-      settled.forEach((r, i) => {
-        if (r.status === 'fulfilled') out[keys[i]] = r.value;
-        else {
-          out[keys[i]] = undefined;
-          errors.push(keys[i]);
-          console.warn(`Admin dashboard: ${keys[i]} unavailable —`, r.reason?.message || r.reason);
-        }
-      });
+        const keys = Object.keys(jobs);
+        const settled = await Promise.allSettled(keys.map((k) => jobs[k]));
+        const out = {};
+        const errors = [];
+        settled.forEach((r, i) => {
+          if (r.status === 'fulfilled') out[keys[i]] = r.value;
+          else {
+            out[keys[i]] = undefined;
+            errors.push(keys[i]);
+            console.warn(`Admin dashboard: ${keys[i]} unavailable —`, r.reason?.message || r.reason);
+          }
+        });
+        return { out, errors };
+      }, { ttl: 30_000, timeout: 45_000 });
+      const errors = [...readErrors];
 
       const next = { ...EMPTY };
 

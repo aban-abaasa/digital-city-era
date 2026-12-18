@@ -1,5 +1,5 @@
-import { supabase } from './supabase';
-import { compressImageFile } from '../utils/imageCompression';
+import { auth, supabase } from './supabase';
+import { uploadDeduplicatedProductPhoto } from './productPhotoCache';
 import { isNetworkFailure } from './posOfflineCache';
 import { classifySupabaseError, RESILIENCE_CLASSIFICATION } from './supabaseResilience';
 
@@ -14,6 +14,50 @@ let syncing = false;
 
 const makeId = () => globalThis.crypto?.randomUUID?.()
   || `offline-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const coalesceKeyFor = (kind, payload = {}) => {
+  switch (kind) {
+    case 'admin-product-create':
+    case 'admin-product-update':
+      return payload.productId || payload.product?.id || null;
+    case 'supplier-profile-update':
+      return payload.supplierUserId || payload.authUserId || null;
+    case 'supplier-catalog-save':
+    case 'supplier-catalog-update':
+    case 'supplier-catalog-delete':
+      return payload.itemId || payload.editingId || null;
+    case 'supplier-catalog-batch-save':
+    case 'supplier-catalog-batch-delete':
+      return payload.batch?.id || (payload.itemId && `${payload.itemId}:${payload.batch?.batch_number || payload.batch?.batchNumber || ''}`) || null;
+    case 'supplier-payment-confirm':
+      return payload.txnId || null;
+    case 'supplier-order-dispatch':
+    case 'supplier-order-quote':
+    case 'supplier-order-confirm':
+    case 'supplier-order-reject':
+    case 'supplier-delivery-confirm':
+      return payload.orderId || null;
+    default:
+      return null;
+  }
+};
+
+const mergeMutationPayload = (kind, previous = {}, next = {}) => {
+  if (kind === 'supplier-profile-update' || kind === 'admin-product-update' || kind === 'supplier-catalog-update') {
+    return { ...previous, ...next, updates: { ...(previous.updates || {}), ...(next.updates || {}) } };
+  }
+  if (kind === 'supplier-catalog-save') {
+    return {
+      ...previous,
+      ...next,
+      form: { ...(previous.form || {}), ...(next.form || {}) },
+      priceTiers: next.priceTiers ?? previous.priceTiers,
+      imageFile: next.imageFile || previous.imageFile || null,
+      existingImageUrl: next.existingImageUrl ?? previous.existingImageUrl ?? null,
+    };
+  }
+  return { ...previous, ...next };
+};
 
 function openDB() {
   if (dbPromise) return dbPromise;
@@ -34,35 +78,67 @@ export async function enqueuePortalMutation(kind, userId, payload) {
   if (!kind || !userId) throw new Error('A signed-in account is required to save this change offline.');
   const db = await openDB();
   const id = makeId();
+  const coalesceKey = coalesceKeyFor(kind, payload);
+  const now = Date.now();
   const record = {
     id,
     idempotencyKey: id,
     kind,
     userId,
     payload,
-    createdAt: Date.now(),
-    queuedAt: Date.now(),
+    coalesceKey,
+    createdAt: now,
+    queuedAt: now,
     sequence: 0,
     attempts: 0,
     attemptCount: 0,
     status: 'pending',
     errorReason: null
   };
+  let savedRecord = record;
   await new Promise((resolve, reject) => {
     const tx = db.transaction([STORE, META], 'readwrite');
     const meta = tx.objectStore(META);
     const sequenceRequest = meta.get('sequence');
     sequenceRequest.onsuccess = () => {
-      record.sequence = Number(sequenceRequest.result || 0) + 1;
-      meta.put(record.sequence, 'sequence');
-      tx.objectStore(STORE).add(record);
+      const store = tx.objectStore(STORE);
+      const allRequest = store.getAll();
+      allRequest.onsuccess = () => {
+        const existing = (allRequest.result || [])
+          .filter((entry) => entry.status !== 'blocked' && entry.status !== 'synced')
+          .find((entry) => entry.userId === userId
+            && entry.kind === kind
+            && coalesceKey
+            && (entry.coalesceKey || coalesceKeyFor(entry.kind, entry.payload)) === coalesceKey);
+
+        if (existing) {
+          savedRecord = {
+            ...existing,
+            payload: mergeMutationPayload(kind, existing.payload, payload),
+            coalesceKey,
+            queuedAt: now,
+            attempts: 0,
+            attemptCount: 0,
+            status: 'pending',
+            errorReason: null,
+            lastError: null,
+          };
+          store.put(savedRecord);
+          return;
+        }
+
+        record.sequence = Number(sequenceRequest.result || 0) + 1;
+        meta.put(record.sequence, 'sequence');
+        store.add(record);
+      };
+      allRequest.onerror = () => tx.abort();
     };
     sequenceRequest.onerror = () => tx.abort();
     tx.oncomplete = resolve;
     tx.onerror = () => reject(tx.error || sequenceRequest.error);
     tx.onabort = () => reject(tx.error || sequenceRequest.error);
   });
-  return record;
+  return savedRecord;
 }
 
 export async function getPendingPortalMutations(userId = null) {
@@ -110,15 +186,9 @@ async function removeMutation(id) {
   });
 }
 
-async function uploadQueuedProductPhoto(productId, mutationId, file) {
+async function uploadQueuedProductPhoto(file) {
   if (!file) return null;
-  const compressed = await compressImageFile(file, 1280, 0.8);
-  const ext = compressed.name.split('.').pop() || 'jpg';
-  const path = `${productId}/offline-${mutationId}.${ext}`;
-  const { error } = await supabase.storage.from('product-photos')
-    .upload(path, compressed, { upsert: true, cacheControl: '31536000' });
-  if (error) throw error;
-  return supabase.storage.from('product-photos').getPublicUrl(path).data.publicUrl;
+  return uploadDeduplicatedProductPhoto({ file });
 }
 
 async function syncAdminProduct(record) {
@@ -142,7 +212,7 @@ async function syncAdminProduct(record) {
     if (inventoryError) throw inventoryError;
   }
 
-  const imageUrl = await uploadQueuedProductPhoto(product.id, record.id, imageFile);
+  const imageUrl = await uploadQueuedProductPhoto(imageFile);
   if (imageUrl) {
     const { error } = await supabase.from('products').update({ images: [imageUrl] }).eq('id', product.id);
     if (error) throw error;
@@ -170,7 +240,7 @@ async function syncAdminProduct(record) {
 
 async function syncAdminProductUpdate(record) {
   const { productId, supermarketId, updates, inventory, imageFile } = record.payload;
-  const imageUrl = await uploadQueuedProductPhoto(productId, record.id, imageFile);
+  const imageUrl = await uploadQueuedProductPhoto(imageFile);
   const productUpdates = imageUrl ? { ...updates, images: [imageUrl] } : updates;
   const { error: productError } = await supabase.from('products').update(productUpdates).eq('id', productId);
   if (productError) throw productError;
@@ -325,7 +395,7 @@ export async function syncPortalOfflineMutations() {
     blockedAdminProducts = pendingForDevice.some((record) =>
       record.kind === 'admin-product-create' || record.kind === 'admin-product-update'
     );
-    const { data: { user } } = await supabase.auth.getUser();
+    const { authUser: user } = await auth.getCurrentIdentity();
     if (!user) return { synced, blockedAdminProducts };
     const records = pendingForDevice.filter((record) => record.userId === user.id);
 

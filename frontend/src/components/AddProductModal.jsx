@@ -21,9 +21,9 @@ import inventoryService from '../services/inventorySupabaseService';
 import DualScannerInterface from './DualScannerInterface';
 import ProductPhotoSource from './ProductPhotoSource';
 import { attachExistingProductImage } from '../services/productImageLibrary';
+import { uploadDeduplicatedProductPhoto } from '../services/productPhotoCache';
 import { supabase, supabaseConfig } from '../services/supabase';
 import { barcodeVariants } from '../utils/barcodeHelper';
-import { compressImageFile } from '../utils/imageCompression';
 import {
   SUPPLIER_CATALOG_CATEGORIES, SUPPLIER_CATALOG_UNITS, saveSupplierCatalogItem, queueSupplierCatalogItem
 } from '../utils/supplierCatalog';
@@ -34,7 +34,6 @@ import { priceModeOf, buildServicePricing } from '../utils/servicePrice';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { createOfflineUuid, isNetworkFailure } from '../services/posOfflineCache';
 
-const PRODUCT_IMAGE_BUCKET = 'product-photos';
 const firstProductImage = (product) => (Array.isArray(product?.images) ? product.images : [])
   .find((url) => typeof url === 'string' && url.trim())?.trim() || null;
 
@@ -629,20 +628,11 @@ const AddProductModal = ({ isOpen, onClose, onProductAdded, prefilledData = {}, 
     if (!imageFile) return;
     setUploadingImage(true);
     try {
-      const compressed = await compressImageFile(imageFile, 1280, 0.8);
-      const ext = compressed.name.split('.').pop() || 'jpg';
-      const path = `${productId}/${Date.now()}.${ext}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from(PRODUCT_IMAGE_BUCKET)
-        .upload(path, compressed, { upsert: true, cacheControl: '31536000' });
-      if (uploadError) throw uploadError;
-
-      const { data } = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(path);
+      const publicUrl = await uploadDeduplicatedProductPhoto({ file: imageFile });
 
       const { error: updateError } = await supabase
         .from('products')
-        .update({ images: [data.publicUrl] })
+        .update({ images: publicUrl ? [publicUrl] : [] })
         .eq('id', productId);
       if (updateError) throw updateError;
     } finally {

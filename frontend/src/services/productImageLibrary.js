@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { fastCache } from '../utils/fastConnectionCache';
 
 // Photos that already exist for products, in this store or any other, so the
 // Add/Edit Product forms can reuse one instead of uploading the same picture
@@ -45,7 +46,7 @@ const relevance = (entry, term) => {
  *
  * Returns [{ url, name, brand, barcode, usedBy }].
  */
-export const searchProductImages = async (term, { limit = DEFAULT_LIMIT } = {}) => {
+const searchProductImagesUncached = async (term, { limit = DEFAULT_LIMIT } = {}) => {
   const tokens = searchTokens(term);
 
   // An empty photo list is stored as '[]', not NULL, so it has to be excluded explicitly.
@@ -91,6 +92,14 @@ export const searchProductImages = async (term, { limit = DEFAULT_LIMIT } = {}) 
     .slice(0, limit);
 };
 
+export const searchProductImages = async (term, { limit = DEFAULT_LIMIT } = {}) => {
+  const key = `product-images:${searchTokens(term).join(' ')}:${limit}`;
+  return fastCache.getOrExecute(key, () => searchProductImagesUncached(term, { limit }), {
+    ttl: 10 * 60 * 1000,
+    timeout: 20_000,
+  });
+};
+
 /**
  * Points a product at a photo that is already uploaded: no file is sent, the
  * shared URL is just saved on the product.
@@ -101,5 +110,6 @@ export const attachExistingProductImage = async (productId, url) => {
     .update({ images: [url] })
     .eq('id', productId);
   if (error) throw error;
+  fastCache.clearPrefix('product-images:');
   return url;
 };

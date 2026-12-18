@@ -1,5 +1,5 @@
 import { supabase } from '../services/supabase';
-import { compressImageFile } from './imageCompression';
+import { uploadDeduplicatedProductPhoto } from '../services/productPhotoCache';
 import { enqueuePortalMutation } from '../services/portalOfflineQueue';
 import { createOfflineUuid, getCachedIdentity, loadPortalSnapshot, savePortalSnapshot } from '../services/posOfflineCache';
 
@@ -12,8 +12,6 @@ export const SUPPLIER_CATALOG_CATEGORIES = [
   'Building Materials', 'Raw Materials', 'Professional Services', 'Transport & Logistics', 'Other',
 ];
 export const SUPPLIER_CATALOG_UNITS = ['kg', 'piece', 'litre', 'box', 'bag', 'crate', 'dozen', 'pack'];
-
-const PRODUCT_IMAGE_BUCKET = 'product-photos';
 
 // Maps a supplier_catalog_items row onto the shared form's field names, so the
 // admin's Add Product form can edit a catalog item as-is.
@@ -55,14 +53,7 @@ export const saveSupplierCatalogItem = async ({ supplierUserId, editingId, itemI
 
   let imageUrl = existingImageUrl || null;
   if (imageFile) {
-    const compressed = await compressImageFile(imageFile, 1280, 0.8);
-    const ext = compressed.name.split('.').pop() || 'jpg';
-    const path = `supplier-catalog/${supplierUserId}/${itemId || editingId || Date.now()}.${ext}`;
-    const { error: uploadError } = await supabase.storage
-      .from(PRODUCT_IMAGE_BUCKET)
-      .upload(path, compressed, { upsert: true, cacheControl: '31536000' });
-    if (uploadError) throw uploadError;
-    imageUrl = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl;
+    imageUrl = await uploadDeduplicatedProductPhoto({ file: imageFile });
   }
 
   const price = parseFloat(form.selling_price);

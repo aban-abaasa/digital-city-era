@@ -1,13 +1,12 @@
 import { supabase } from './supabaseClient';
-import { compressImageFile } from '../../../utils/imageCompression';
+import { uploadDeduplicatedProductPhoto } from '../../../services/productPhotoCache';
+import { fastCache } from '../../../utils/fastConnectionCache';
 
 // Reads/writes the SHARED product catalog that digital-city-era ("Supermartkera")
 // already runs on this same Supabase project: public.products, public.inventory,
 // public.categories, public.supermarkets (owner_user_id / background_image_url).
 // See mybodaguy/backend/database/CREATE_PRODUCT_PHOTOS_BUCKET.sql for the one
 // genuinely new piece added here — a Storage bucket for photo uploads.
-
-const PRODUCT_IMAGE_BUCKET = 'product-photos';
 
 export interface Product {
   id: string;
@@ -63,7 +62,7 @@ function mapProductRow(row: any, stockByProduct: Map<string, number>): Product {
     category: row.categories?.name ?? null,
     price_ugx: Number(row.selling_price) || 0,
     image_url: images[0] || null,
-    stock_qty: stockByProduct.get(row.id) ?? 0,
+    stock_qty: stockByProduct.get(`${row.id}:${row.supermarket_id}`) ?? stockByProduct.get(row.id) ?? 0,
     is_active: !!row.is_active,
     created_at: row.created_at,
     sku: row.sku ?? null,
@@ -89,25 +88,18 @@ async function fetchProducts(supermarketId: string | null, activeOnly: boolean):
   if (!products || products.length === 0) return [];
 
   const ids = products.map((p: any) => p.id);
-  // Chunked so an all-stores load doesn't blow past the request URL length.
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
-  const inventoryPages = await Promise.all(
-    chunks.map(chunk =>
-      supabase.from('inventory').select('product_id, current_stock, reserved_stock').in('product_id', chunk),
-    ),
-  );
-
-  const stockByProduct = new Map<string, number>();
-  inventoryPages.forEach(({ data }) => (data || []).forEach((inv: any) => {
-    stockByProduct.set(inv.product_id, Math.max(0, Number(inv.current_stock || 0) - Number(inv.reserved_stock || 0)));
-  }));
+  const stockByProduct = await fetchStockFor(ids, supermarketId);
 
   return products.map((p: any) => mapProductRow(p, stockByProduct));
 }
 
 const PRODUCT_COLUMNS = 'id, supermarket_id, name, description, selling_price, images, is_active, created_at, sku, tax_rate, tax_included';
 export const PRODUCT_PAGE_SIZE = 24;
+
+const invalidateProductCaches = () => {
+  fastCache.clearPrefix('catalog:');
+  fastCache.clearPrefix('product-stock:');
+};
 
 export interface ProductPageQuery {
   /** One store, or omit/null for every store. */
@@ -128,17 +120,32 @@ export interface ProductPage {
 }
 
 // Available stock (on hand minus reserved) for just the products on screen.
-async function fetchStockFor(ids: string[]): Promise<Map<string, number>> {
-  const stock = new Map<string, number>();
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
-  const pages = await Promise.all(
-    chunks.map(chunk => supabase.from('inventory').select('product_id, current_stock, reserved_stock').in('product_id', chunk)),
-  );
-  pages.forEach(({ data }: any) => (data || []).forEach((inv: any) => {
-    stock.set(inv.product_id, Math.max(0, Number(inv.current_stock || 0) - Number(inv.reserved_stock || 0)));
-  }));
-  return stock;
+async function fetchStockFor(ids: string[], supermarketId: string | null = null): Promise<Map<string, number>> {
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+  const cacheKey = `product-stock:${supermarketId || 'all'}:${[...uniqueIds].sort().join(',')}`;
+  return fastCache.getOrExecute(cacheKey, async () => {
+    const stock = new Map<string, number>();
+    const chunks: string[][] = [];
+    for (let i = 0; i < uniqueIds.length; i += 250) chunks.push(uniqueIds.slice(i, i + 250));
+    const pages = await Promise.all(
+      chunks.map(chunk => {
+        let query = supabase
+          .from('inventory')
+          .select('product_id, supermarket_id, current_stock, reserved_stock')
+          .in('product_id', chunk);
+        if (supermarketId) query = query.eq('supermarket_id', supermarketId);
+        return query;
+      }),
+    );
+    pages.forEach(({ data }: any) => (data || []).forEach((inv: any) => {
+      const available = Math.max(0, Number(inv.current_stock || 0) - Number(inv.reserved_stock || 0));
+      const key = inv.supermarket_id ? `${inv.product_id}:${inv.supermarket_id}` : inv.product_id;
+      stock.set(key, available);
+      if (!stock.has(inv.product_id)) stock.set(inv.product_id, available);
+    }));
+    return stock;
+  }, { ttl: 15_000, timeout: 20_000 });
 }
 
 // Strips characters that have meaning inside a PostgREST filter string.
@@ -192,7 +199,7 @@ async function getRankedProductsPage(q: ProductPageQuery, pageSize: number, from
     .in('id', ids);
   if (rowsError || !rows) return null;
   const byId = new Map<string, any>(rows.map((r: any) => [r.id, r]));
-  const stock = await fetchStockFor(ids);
+  const stock = await fetchStockFor(ids, q.supermarketId || null);
 
   const products: Product[] = [];
   for (const r of pageRanked) {
@@ -365,17 +372,26 @@ export const productService = {
 
   // Real products for a supermarket — used by the customer product picker.
   async getActiveProducts(supermarketId: string): Promise<Product[]> {
-    return fetchProducts(supermarketId, true);
+    return fastCache.getOrExecute(`catalog:active:${supermarketId}`, () => fetchProducts(supermarketId, true), {
+      ttl: 30_000,
+      timeout: 30_000,
+    });
   },
 
   // Active products from every store — the customer Shop tab's default view.
   async getActiveProductsAllStores(): Promise<Product[]> {
-    return fetchProducts(null, true);
+    return fastCache.getOrExecute('catalog:active:all', () => fetchProducts(null, true), {
+      ttl: 30_000,
+      timeout: 30_000,
+    });
   },
 
   // Everything (including inactive) — used by the supermarket's own manager view.
   async getAllProducts(supermarketId: string): Promise<Product[]> {
-    return fetchProducts(supermarketId, false);
+    return fastCache.getOrExecute(`catalog:all:${supermarketId}`, () => fetchProducts(supermarketId, false), {
+      ttl: 10_000,
+      timeout: 30_000,
+    });
   },
 
   async createProduct(supermarketId: string, input: ProductInput): Promise<Product> {
@@ -403,6 +419,7 @@ export const productService = {
       .from('inventory')
       .insert({ product_id: product.id, current_stock: input.stock_qty });
     if (invError) throw invError;
+    invalidateProductCaches();
 
     return {
       id: product.id,
@@ -445,34 +462,27 @@ export const productService = {
         .eq('product_id', productId);
       if (error) throw error;
     }
+    invalidateProductCaches();
   },
 
   async deleteProduct(productId: string): Promise<void> {
     // inventory row cascades via ON DELETE CASCADE on inventory.product_id
     const { error } = await supabase.from('products').delete().eq('id', productId);
     if (error) throw error;
+    invalidateProductCaches();
   },
 
   // Uploads to the public `product-photos` bucket, then points the product's
   // `images` column (already read by lookup_product_by_barcode elsewhere) at it.
   async uploadProductImage(supermarketId: string, productId: string, file: File): Promise<string> {
-    const compressed = await compressImageFile(file, 1280, 0.8);
-    const ext = compressed.name.split('.').pop() || 'jpg';
-    const path = `${supermarketId}/${productId}-${Date.now()}.${ext}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from(PRODUCT_IMAGE_BUCKET)
-      .upload(path, compressed, { upsert: true, cacheControl: '31536000' });
-    if (uploadError) throw uploadError;
-
-    const { data } = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(path);
-    const publicUrl = data.publicUrl;
+    const publicUrl = await uploadDeduplicatedProductPhoto({ file });
 
     const { error: updateError } = await supabase
       .from('products')
       .update({ images: [publicUrl] })
       .eq('id', productId);
     if (updateError) throw updateError;
+    invalidateProductCaches();
 
     return publicUrl;
   },
@@ -505,17 +515,7 @@ export const productService = {
 
   // Optional — a supermarket doesn't need a background photo to sell products.
   async uploadStoreBackground(supermarketId: string, file: File): Promise<string> {
-    const compressed = await compressImageFile(file, 1600, 0.8);
-    const ext = compressed.name.split('.').pop() || 'jpg';
-    const path = `${supermarketId}/branding/background-${Date.now()}.${ext}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from(PRODUCT_IMAGE_BUCKET)
-      .upload(path, compressed, { upsert: true, cacheControl: '31536000' });
-    if (uploadError) throw uploadError;
-
-    const { data } = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(path);
-    const publicUrl = data.publicUrl;
+    const publicUrl = await uploadDeduplicatedProductPhoto({ file, maxDimension: 1600 });
 
     const { error: updateError } = await supabase
       .from('supermarkets')

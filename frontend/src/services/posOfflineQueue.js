@@ -53,10 +53,12 @@ export const generateTransactionId = () =>
 // CushierPortal.jsx.
 export async function queueSale(transactionPayload, stockPayload) {
   const db = await openDB();
+  const clientTransactionId = transactionPayload?.clientTransactionId || generateTransactionId();
+  const payload = { ...transactionPayload, clientTransactionId };
   const record = {
     localId: generateLocalId(),
-    idempotencyKey: generateTransactionId(),
-    transactionPayload,
+    idempotencyKey: clientTransactionId,
+    transactionPayload: payload,
     stockPayload,
     queuedAt: Date.now(),
     createdAt: Date.now(),
@@ -64,13 +66,28 @@ export async function queueSale(transactionPayload, stockPayload) {
     status: 'pending',
     errorReason: null,
   };
+  let savedRecord = record;
   await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).add(record);
+    const store = tx.objectStore(STORE);
+    const existingRequest = store.getAll();
+    existingRequest.onsuccess = () => {
+      const existing = (existingRequest.result || []).find((sale) =>
+        sale.idempotencyKey === clientTransactionId
+        || sale.transactionPayload?.clientTransactionId === clientTransactionId
+      );
+      if (existing) {
+        savedRecord = existing;
+        return;
+      }
+      store.add(record);
+    };
+    existingRequest.onerror = () => tx.abort();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || existingRequest.error);
   });
-  return record;
+  return savedRecord;
 }
 
 export async function getPendingSales() {

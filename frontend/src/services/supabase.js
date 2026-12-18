@@ -108,6 +108,51 @@ if (typeof window !== 'undefined' && window.location.hash) {
 
 // Create Supabase client as singleton - Fixed pattern
 let supabaseInstance = null
+const IDENTITY_CACHE_TTL_MS = 5 * 60 * 1000;
+let currentIdentityCache = null;
+let currentIdentityPromise = null;
+
+const clearCurrentIdentityCache = () => {
+  currentIdentityCache = null;
+  currentIdentityPromise = null;
+};
+
+const installAuthReadCache = (client) => {
+  const authClient = client?.auth;
+  if (!authClient || authClient.__dceGetUserCached) return;
+  const originalGetUser = authClient.getUser.bind(authClient);
+  let cachedResult = null;
+  let cachedAt = 0;
+  let pending = null;
+
+  authClient.getUser = (...args) => {
+    if (pending) return pending;
+    if (cachedResult && Date.now() - cachedAt < IDENTITY_CACHE_TTL_MS) return Promise.resolve(cachedResult);
+    pending = originalGetUser(...args)
+      .then((result) => {
+        if (!result?.error && result?.data?.user) {
+          cachedResult = result;
+          cachedAt = Date.now();
+        } else {
+          cachedResult = null;
+          cachedAt = 0;
+        }
+        return result;
+      })
+      .finally(() => { pending = null; });
+    return pending;
+  };
+
+  try {
+    authClient.onAuthStateChange(() => {
+      cachedResult = null;
+      cachedAt = 0;
+      pending = null;
+      clearCurrentIdentityCache();
+    });
+  } catch { /* best effort */ }
+  authClient.__dceGetUserCached = true;
+};
 
 const configuredRequestTimeout = Number(runtimeConfig.supabaseRequestTimeoutMs || import.meta.env.VITE_SUPABASE_REQUEST_TIMEOUT_MS || 12_000);
 const SUPABASE_REQUEST_TIMEOUT_MS = Math.max(3_000, Math.min(60_000, Number.isFinite(configuredRequestTimeout) ? configuredRequestTimeout : 12_000));
@@ -417,6 +462,7 @@ function initSupabase() {
     const sharedClients = (globalThis.__ICANERACOIN_SUPABASE_CLIENTS__ ||= {});
     if (sharedClients[supabaseUrl]) {
       supabaseInstance = sharedClients[supabaseUrl];
+      installAuthReadCache(supabaseInstance);
       configureSupabaseOutbox({ replay: replaySupabaseOutboxMutation });
       startSupabaseHealthProbe();
       console.log('✅ Supabase client reused from existing instance for this project');
@@ -462,6 +508,7 @@ function initSupabase() {
         }
       }
     })
+    installAuthReadCache(supabaseInstance);
     configureSupabaseOutbox({ replay: replaySupabaseOutboxMutation });
     startSupabaseHealthProbe();
     sharedClients[supabaseUrl] = supabaseInstance
@@ -472,6 +519,72 @@ function initSupabase() {
 
 // Initialize immediately on module load
 export const supabase = initSupabase()
+
+// Auth/profile resolution is used by route guards, portal loaders, offline
+// replay, and many services. Keep one promise per active auth session so a
+// page with several children does not repeat both /auth/v1/user and the
+// public.users lookup. Auth events clear it synchronously before consumers
+// receive the event.
+export const getCurrentIdentity = async ({ force = false } = {}) => {
+  if (force) clearCurrentIdentityCache();
+
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw sessionError;
+  const sessionUserId = session?.user?.id || null;
+
+  if (!sessionUserId) {
+    currentIdentityCache = { userId: null, value: { authUser: null, user: null, profile: null, userId: null }, expiresAt: Date.now() + 5_000 };
+    return currentIdentityCache.value;
+  }
+
+  if (!force && currentIdentityCache?.userId === sessionUserId && currentIdentityCache.expiresAt > Date.now()) {
+    return currentIdentityCache.value;
+  }
+  if (!force && currentIdentityPromise) return currentIdentityPromise;
+
+  currentIdentityPromise = (async () => {
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError) throw userError;
+    if (!user) return { authUser: null, user: null, profile: null, userId: null };
+
+    const { data: profile, error: profileError } = await supabase
+      .from('users')
+      .select('id, auth_id, email, full_name, role, is_active, supermarket_id, manager_id, avatar_url, phone, created_at')
+      .or(`auth_id.eq.${user.id},id.eq.${user.id}`)
+      .limit(1)
+      .maybeSingle();
+    if (profileError) throw profileError;
+
+    return {
+      authUser: user,
+      user: profile || user,
+      profile: profile || null,
+      userId: user.id,
+      role: profile?.role?.toLowerCase?.() || user.user_metadata?.role || user.app_metadata?.role || null,
+      supermarketId: profile?.supermarket_id || null
+    };
+  })();
+
+  const pending = currentIdentityPromise;
+  pending.then((value) => {
+    if (currentIdentityPromise !== pending) return;
+    currentIdentityPromise = null;
+    currentIdentityCache = {
+      userId: value.userId,
+      value,
+      expiresAt: Date.now() + (value.userId ? IDENTITY_CACHE_TTL_MS : 5_000)
+    };
+  }, () => {
+    if (currentIdentityPromise === pending) currentIdentityPromise = null;
+  });
+  return pending;
+};
+
+// Install one cache invalidator even for components that subscribe directly
+// to supabase.auth instead of using the wrapper below.
+try {
+  supabase.auth.onAuthStateChange(() => clearCurrentIdentityCache());
+} catch { /* auth may be unavailable during a static/demo build */ }
 
 // A throw-away client that never stores or refreshes a session. "Sign in with
 // ICANera" checks the password and the two-step code on this one, and only
@@ -535,6 +648,7 @@ export const auth = {
 
   // Sign in with email and password
   signIn: async (email, password) => {
+    clearCurrentIdentityCache();
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password
@@ -545,6 +659,7 @@ export const auth = {
   // Sign out
   signOut: async () => {
     const { error } = await supabase.auth.signOut()
+    clearCurrentIdentityCache();
     return { error }
   },
 
@@ -553,6 +668,7 @@ export const auth = {
     try {
       // Sign out from Supabase
       await supabase.auth.signOut();
+      clearCurrentIdentityCache();
       
       // Clear all storage
       localStorage.clear();
@@ -589,6 +705,9 @@ export const auth = {
     return { user, error }
   },
 
+  // Shared authenticated user + public.users profile resolution.
+  getCurrentIdentity,
+
   // Reset password. Explicit redirectTo matters here: this Supabase project
   // is shared across multiple apps (ICAN, mybodaguy, this one), so leaving
   // it out would fall back to the project's single dashboard-configured Site
@@ -608,7 +727,10 @@ export const auth = {
 
   // Listen for auth changes
   onAuthStateChange: (callback) => {
-    return supabase.auth.onAuthStateChange(callback)
+    return supabase.auth.onAuthStateChange((event, session) => {
+      clearCurrentIdentityCache();
+      return callback(event, session);
+    })
   }
 }
 

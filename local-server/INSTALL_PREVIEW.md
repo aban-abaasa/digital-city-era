@@ -63,7 +63,8 @@ sales require the cloud app.
   `backend/database/migrations/ADD_RECEIPT_QR_AND_OFFLINE_STORE_PAGE.sql`, and
   `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` in that order. For supplier support,
   apply `ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql`, then
-  `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`. If the setup page says it
+  `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`, then
+  `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql`. If the setup page says it
   is waiting for platform setup, contact support; do not run these files.
 - The shared cloud project already has the Digital City Era `public.products`
   and `public.inventory` tables. These setup migrations add the sync layer,
@@ -191,12 +192,36 @@ another store is never suggested or loaded by the local server.
   store already uses is refused by the cloud (the product then exists on the
   server only), so use real barcodes, or leave the barcode blank to get a
   generated one. A server paired to a business profile can add products
-  locally, but they never reach the cloud. For an existing install, re-run
-  `local-server/agent/sql/local-sync-storage.sql` against the local database
-  (every statement is safe to repeat) and replace its app shell with the new
-  package; this release does not update a running server automatically.
+  locally, but they never reach the cloud.
 - Products that are not stock-controlled (listing-only, service and batch
   products) cannot be changed here.
+
+## Safe local-server updates
+
+After the platform administrator applies `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql`,
+the online Admin page shows **Safe local-server updates** beside the offline
+server downloads. The owner clicks **Update local servers** once. Each paired
+server polls the cloud queue when it has internet, downloads only an HTTPS
+release manifest, checks the manifest and every app file with SHA-256, stages
+the files, and atomically swaps only `local-server/web/app`. The server keeps
+the previous app in `local-server/web/.backups` and automatically restores it
+if promotion fails.
+
+This update path never runs SQL, recreates Docker containers, changes `.env` or
+`.env.local-sync`, or touches PostgreSQL, Storage, receipts, staff accounts,
+queued sales, or Docker named volumes. Local runtime configuration is excluded
+from the release files. The agent also has no Docker socket, so an app release
+cannot ask the host to replace the database.
+
+Installations created by a ZIP that predates this update agent need a one-time
+bootstrap: download `business-local-server-updater.zip` from the Admin page,
+extract it, and run `local-server-updater/installers/update-existing-windows.cmd`
+on the existing host. It stops only the app and sync agent, creates a rollback
+copy, installs the updater-capable agent and app shell, and starts the same
+services again. If that bridge fails, it restores the previous app and agent.
+After this one supervised step, future owner clicks update the server without
+another reinstall. Never use `docker compose down -v`; that can delete local
+data.
 
 ## If setup stops part-way
 
@@ -298,9 +323,9 @@ docker compose --env-file .env --env-file .env.local-sync \
 This command stops containers but keeps the database and Storage data. Receipts
 remain in the local ledger after shutdown; choose **All time** in Transaction
 History to review sales from earlier days. Do not use `down -v` unless you
-intend to delete the database. Automated backup, restore,
-updates, rollback, TLS certificates, and the rest of the business app
-schema/workflows still need work before production use. Local staff PINs
+intend to delete the database. Automated backup, restore, and TLS certificates
+still need work before production use. App-shell updates and rollback are
+available through the owner update control described above. Local staff PINs
 currently control app access only.
 
 To rebuild the downloadable packages from the repository, build the frontend

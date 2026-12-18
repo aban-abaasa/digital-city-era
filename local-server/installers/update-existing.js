@@ -1,0 +1,155 @@
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline/promises';
+import { stdin, stdout } from 'node:process';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const installerDir = dirname(fileURLToPath(import.meta.url));
+const packageRoot = resolve(installerDir, '..');
+const prompt = createInterface({ input: stdin, output: stdout });
+
+const ask = async (question) => (await prompt.question(`${question}: `)).trim();
+const fail = (message) => { throw new Error(message); };
+
+function required(path, label) {
+  if (!existsSync(path)) fail(`The update bridge is missing ${label}.`);
+}
+
+function runCompose(targetRoot, composeFiles, args) {
+  const result = spawnSync('docker', ['compose', ...composeFiles, ...args], {
+    cwd: targetRoot,
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`Docker Compose failed with exit code ${result.status}.`);
+}
+
+function removeIfPresent(path) {
+  if (existsSync(path)) rmSync(path, { recursive: true, force: true });
+}
+
+async function main() {
+  required(join(packageRoot, 'agent', 'src', 'index.js'), 'the new sync agent');
+  required(join(packageRoot, 'agent', 'docker-compose.override.yml'), 'the new Compose update mount');
+  required(join(packageRoot, 'web', 'app', 'index.html'), 'the new app shell');
+  required(join(packageRoot, 'release.json'), 'release metadata');
+
+  const targetInput = process.argv[2] || await ask('Full path of the existing local-server installation folder');
+  const targetRoot = resolve(targetInput);
+  required(join(targetRoot, '.env'), 'the existing .env file');
+  required(join(targetRoot, '.env.local-sync'), 'the existing .env.local-sync file');
+  required(join(targetRoot, 'docker-compose.yml'), 'the existing docker-compose.yml');
+  required(join(targetRoot, 'docker-compose.local-business.yml'), 'the existing local-business Compose file');
+  required(join(targetRoot, 'local-server', 'web', 'app'), 'the existing app shell');
+  required(join(targetRoot, 'local-server', 'agent'), 'the existing sync agent');
+
+  const confirmation = await ask('This changes only the app shell and sync agent, keeps Docker data volumes, and creates a rollback copy. Type UPDATE to continue');
+  if (confirmation !== 'UPDATE') fail('Update cancelled.');
+
+  const release = JSON.parse(readFileSync(join(packageRoot, 'release.json'), 'utf8'));
+  const stamp = `${Date.now()}`;
+  const localRoot = join(targetRoot, 'local-server');
+  const webRoot = join(localRoot, 'web');
+  const appRoot = join(webRoot, 'app');
+  const stagingRoot = join(webRoot, '.updates');
+  const backupRoot = join(webRoot, '.backups');
+  const bridgeBackupRoot = join(localRoot, '.legacy-update-backups', stamp);
+  const stagedApp = join(stagingRoot, `bootstrap-${stamp}`);
+  const backupApp = join(backupRoot, `app-before-bootstrap-${stamp}`);
+  const installedAgent = join(localRoot, 'agent');
+  const backupAgent = join(bridgeBackupRoot, 'agent');
+  const composeOverride = join(targetRoot, 'docker-compose.local-business.yml');
+  const backupComposeOverride = join(bridgeBackupRoot, 'docker-compose.local-business.yml');
+  const releaseFile = join(localRoot, 'release.json');
+  const backupReleaseFile = join(bridgeBackupRoot, 'release.json');
+  const packageReleaseFile = join(packageRoot, 'release.json');
+  const hadReleaseFile = existsSync(releaseFile);
+  const metadataFile = join(webRoot, '.local-server-release.json');
+  const backupMetadataFile = join(bridgeBackupRoot, '.local-server-release.json');
+  const hadMetadataFile = existsSync(metadataFile);
+
+  const composeFiles = [
+    '--env-file', '.env',
+    '--env-file', '.env.local-sync',
+    '-f', 'docker-compose.yml',
+    '-f', 'docker-compose.local-business.yml',
+  ];
+  if (existsSync(join(targetRoot, 'docker-compose.lite.yml'))) {
+    composeFiles.push('-f', 'docker-compose.lite.yml');
+  }
+
+  mkdirSync(stagingRoot, { recursive: true });
+  mkdirSync(backupRoot, { recursive: true });
+  mkdirSync(bridgeBackupRoot, { recursive: true });
+  cpSync(join(packageRoot, 'web', 'app'), stagedApp, { recursive: true, force: true });
+
+  let appPromoted = false;
+  let appReplaced = false;
+  let agentMoved = false;
+  let composeMoved = false;
+  let releaseMoved = false;
+  let releaseWritten = false;
+  let metadataWriteStarted = false;
+  try {
+    console.log('\nStopping only the local app and sync agent...');
+    runCompose(targetRoot, composeFiles, ['stop', 'business-local-app', 'business-local-sync-agent']);
+
+    renameSync(appRoot, backupApp);
+    appPromoted = true;
+    renameSync(installedAgent, backupAgent);
+    agentMoved = true;
+    renameSync(composeOverride, backupComposeOverride);
+    composeMoved = true;
+    if (hadReleaseFile) {
+      renameSync(releaseFile, backupReleaseFile);
+      releaseMoved = true;
+    }
+    if (hadMetadataFile) cpSync(metadataFile, backupMetadataFile, { force: true });
+
+    renameSync(stagedApp, appRoot);
+    appReplaced = true;
+    cpSync(join(packageRoot, 'agent'), installedAgent, { recursive: true, force: true });
+    cpSync(join(packageRoot, 'agent', 'docker-compose.override.yml'), composeOverride, { force: true });
+    cpSync(packageReleaseFile, releaseFile, { force: true });
+    releaseWritten = true;
+    metadataWriteStarted = true;
+    writeFileSync(
+      join(webRoot, '.local-server-release.json'),
+      `${JSON.stringify({ product: release.product, version: release.version, updatedAt: new Date().toISOString() })}\n`,
+      'utf8'
+    );
+
+    console.log('\nStarting the updated app and sync agent...');
+    runCompose(targetRoot, composeFiles, ['up', '-d', '--build', 'business-local-sync-agent', 'business-local-app']);
+    console.log(`\nSafe update bridge complete. App release: ${release.version}`);
+    console.log('Your local database, receipts, staff accounts, Docker volumes, and runtime configuration were not replaced.');
+  } catch (error) {
+    console.error(`\nUpdate failed: ${error.message}`);
+    try { runCompose(targetRoot, composeFiles, ['stop', 'business-local-app', 'business-local-sync-agent']); } catch { /* best effort before rollback */ }
+    if (appReplaced) removeIfPresent(appRoot);
+    if (appPromoted && existsSync(backupApp)) renameSync(backupApp, appRoot);
+    if (agentMoved) removeIfPresent(installedAgent);
+    if (agentMoved && existsSync(backupAgent)) renameSync(backupAgent, installedAgent);
+    if (composeMoved) removeIfPresent(composeOverride);
+    if (composeMoved && existsSync(backupComposeOverride)) renameSync(backupComposeOverride, composeOverride);
+    if (releaseMoved || releaseWritten) removeIfPresent(releaseFile);
+    if (releaseMoved && existsSync(backupReleaseFile)) renameSync(backupReleaseFile, releaseFile);
+    if (metadataWriteStarted) removeIfPresent(metadataFile);
+    if (hadMetadataFile && existsSync(backupMetadataFile)) cpSync(backupMetadataFile, metadataFile, { force: true });
+    try { runCompose(targetRoot, composeFiles, ['up', '-d', '--build', 'business-local-sync-agent', 'business-local-app']); } catch (restartError) {
+      console.error(`Automatic rollback restored files but the old services did not restart: ${restartError.message}`);
+    }
+    throw new Error('The previous app and configuration were restored. No database volume was changed.');
+  } finally {
+    removeIfPresent(stagedApp);
+  }
+}
+
+main()
+  .catch((error) => {
+    console.error(error.message || error);
+    process.exitCode = 1;
+  })
+  .finally(() => prompt.close());

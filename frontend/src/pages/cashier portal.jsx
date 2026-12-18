@@ -6,7 +6,7 @@ import {
   FiZap, FiAward, FiBell, FiSettings, FiLogOut, FiSearch,
   FiCreditCard, FiShield, FiMessageCircle, FiCalendar, 
   FiMapPin, FiClock, FiUsers, FiShare2, FiEye, FiThumbsUp,
-  FiGrid, FiList, FiChevronRight, FiPlus, FiMinus, FiRefreshCw, 
+  FiGrid, FiList, FiChevronRight, FiPlus, FiMinus, FiRefreshCw, FiMaximize2, FiMinimize2,
   FiDollarSign, FiTarget, FiAlertCircle, FiAlertTriangle, FiCheckCircle, FiEdit,
   FiDownload, FiUpload, FiPrinter, FiMail, FiStar, FiHeart,
   FiShoppingCart, FiTag, FiHash, FiImage, FiInfo, FiHelpCircle,
@@ -115,6 +115,18 @@ const CashierPortal = () => {
   useEffect(() => {
     try { localStorage.setItem('cashier_pos_show_products', String(showProducts)); } catch { /* private mode: just not remembered */ }
   }, [showProducts]);
+  // Keep the normal split view as the default, but let a cashier give the
+  // catalogue/scanner or basket the full working width when a busy till needs
+  // fewer distractions. The choice is remembered only on this device.
+  const [posPanelFocus, setPosPanelFocus] = useState(() => {
+    try {
+      const saved = localStorage.getItem('cashier_pos_panel_focus');
+      return saved === 'catalog' || saved === 'basket' ? saved : 'split';
+    } catch { return 'split'; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('cashier_pos_panel_focus', posPanelFocus); } catch { /* best effort */ }
+  }, [posPanelFocus]);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState(null);
   const [paymentProcessing, setPaymentProcessing] = useState(false);
   const [paymentResult, setPaymentResult] = useState(null);
@@ -2834,9 +2846,21 @@ const CashierPortal = () => {
         </div>
       </header>
 
-      <div className={`cashier-pos-columns${showProducts ? '' : ' is-scan-mode'}`}>
+      <div className={`cashier-pos-columns${showProducts ? '' : ' is-scan-mode'}${posPanelFocus === 'catalog' ? ' is-catalog-focus' : ''}${posPanelFocus === 'basket' ? ' is-basket-focus' : ''}`}>
         {/* Product Selection */}
-        <section className="cashier-pos-catalog" aria-labelledby="cashier-pos-catalog-title">
+        <section className={`cashier-pos-catalog${posPanelFocus === 'basket' ? ' is-collapsed' : ''}`} aria-labelledby="cashier-pos-catalog-title">
+          <button
+            type="button"
+            className="cashier-pos-collapsed-toggle"
+            onClick={() => setPosPanelFocus('catalog')}
+            aria-label="Expand products and scanner"
+            title="Expand products and scanner"
+          >
+            {showProducts ? <FiPackage aria-hidden="true" /> : <FiCamera aria-hidden="true" />}
+            <span>{showProducts ? 'Products' : 'Scan'}</span>
+            <FiMaximize2 aria-hidden="true" />
+          </button>
+          <div className="cashier-pos-catalog-content">
           <div className="cashier-pos-catalog-header">
             <div>
               <p className="classic-eyebrow">{showProducts ? 'Store catalogue' : 'Scan mode'}</p>
@@ -2874,6 +2898,16 @@ const CashierPortal = () => {
               >
                 <FiRefreshCw className={refreshingProducts ? 'animate-spin' : ''} />
                 <span>{refreshingProducts ? 'Loading...' : 'Refresh'}</span>
+              </button>
+              <button
+                type="button"
+                className="cashier-pos-action cashier-pos-focus-action"
+                onClick={() => setPosPanelFocus(posPanelFocus === 'catalog' ? 'split' : 'catalog')}
+                aria-pressed={posPanelFocus === 'catalog'}
+                title={posPanelFocus === 'catalog' ? 'Return to split view' : 'Focus products or scanner'}
+              >
+                {posPanelFocus === 'catalog' ? <FiMinimize2 aria-hidden="true" /> : <FiMaximize2 aria-hidden="true" />}
+                <span>{posPanelFocus === 'catalog' ? 'Split view' : 'Focus'}</span>
               </button>
               {/* COMMENTED OUT - Add Product button removed from POS
               <button
@@ -3066,13 +3100,26 @@ const CashierPortal = () => {
           </div>
           </>
           )}
+          </div>
         </section>
 
         {/* Transaction Summary */}
         <aside
-          className={`cashier-pos-checkout${showMobileCartPage ? ' is-mobile-cart-page' : ''}`}
+          className={`cashier-pos-checkout${showMobileCartPage ? ' is-mobile-cart-page' : ''}${posPanelFocus === 'catalog' && !showMobileCartPage ? ' is-collapsed' : ''}`}
           aria-labelledby={showMobileCartPage ? 'cashier-pos-mobile-cart-title' : 'cashier-pos-checkout-title'}
         >
+          <button
+            type="button"
+            className="cashier-pos-collapsed-toggle"
+            onClick={() => setPosPanelFocus('basket')}
+            aria-label="Expand customer basket"
+            title="Expand customer basket"
+          >
+            <FiShoppingCart aria-hidden="true" />
+            <span>Basket</span>
+            <b>{mobileCartQuantity}</b>
+            <FiMaximize2 aria-hidden="true" />
+          </button>
           <header className="cashier-pos-mobile-cart-header">
             <button
               type="button"
@@ -3106,7 +3153,19 @@ const CashierPortal = () => {
               <p className="classic-eyebrow">Customer basket</p>
               <h3 id="cashier-pos-checkout-title">Current transaction</h3>
             </div>
-            <span>{currentTransaction.items.reduce((sum, item) => sum + item.quantity, 0)} items</span>
+            <div className="cashier-pos-checkout-actions">
+              <span>{currentTransaction.items.reduce((sum, item) => sum + item.quantity, 0)} items</span>
+              <button
+                type="button"
+                className="cashier-pos-action cashier-pos-focus-action"
+                onClick={() => setPosPanelFocus(posPanelFocus === 'basket' ? 'split' : 'basket')}
+                aria-pressed={posPanelFocus === 'basket'}
+                title={posPanelFocus === 'basket' ? 'Return to split view' : 'Focus customer basket'}
+              >
+                {posPanelFocus === 'basket' ? <FiMinimize2 aria-hidden="true" /> : <FiMaximize2 aria-hidden="true" />}
+                <span>{posPanelFocus === 'basket' ? 'Split view' : 'Focus'}</span>
+              </button>
+            </div>
           </div>
           
           {/* Transaction Items */}

@@ -10,7 +10,7 @@
  * This service ensures all portals work with the same real-time inventory data
  */
 
-import { supabase, supabaseConfig, utils } from './supabase';
+import { auth, supabase, supabaseConfig, utils } from './supabase';
 import { generateStoreBarcode } from '../utils/storeBarcodes';
 import { toast } from 'react-toastify';
 
@@ -27,7 +27,7 @@ import { toast } from 'react-toastify';
 export const recordSupermarketStockLedgerEntry = async (supermarketId, { productName, category, amount, note }) => {
   if (!amount || amount <= 0 || !supermarketId) return;
   try {
-    const { data: { user } } = await supabase.auth.getUser();
+    const { authUser: user } = await auth.getCurrentIdentity();
     if (!user) return;
 
     const { data: store } = await supabase
@@ -95,8 +95,9 @@ class InventorySupabaseService {
    * store (or to a store that no longer exists, which fails the products FK).
    */
   async getCurrentSupermarketId() {
-    const { data: { session } } = await supabase.auth.getSession();
-    const sessionUserId = session?.user?.id || null;
+    const identity = await auth.getCurrentIdentity();
+    const user = identity?.authUser || null;
+    const sessionUserId = identity?.userId || null;
     if (this._supermarketIdUserId !== sessionUserId) {
       this._supermarketIdPromise = null;
       this._supermarketIdUserId = sessionUserId;
@@ -104,14 +105,9 @@ class InventorySupabaseService {
     if (this._supermarketIdPromise) return this._supermarketIdPromise;
 
     this._supermarketIdPromise = (async () => {
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return null;
 
-      const { data: userRow } = await supabase
-        .from('users')
-        .select('id, supermarket_id')
-        .or(`auth_id.eq.${user.id},id.eq.${user.id}`)
-        .maybeSingle();
+      const userRow = identity?.profile || null;
 
       // An admin's owned store is the canonical context when that admin opens
       // another role portal.

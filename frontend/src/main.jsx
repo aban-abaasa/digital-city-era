@@ -4,7 +4,7 @@ import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import 'react-toastify/dist/ReactToastify.css'
 import App from './App.jsx'
-import SupabaseResilienceBanner from './components/SupabaseResilienceBanner.jsx'
+import SupabaseResilienceMonitor from './components/SupabaseResilienceMonitor.jsx'
 import { initClockDiagnostic } from './utils/clockDiagnostic.js'
 const PWAInstallPrompt = lazy(() => import('./components/PWAInstallPrompt.jsx'))
 const PushAlertsPrompt = lazy(() => import('./components/PushAlertsPrompt.jsx'))
@@ -165,7 +165,7 @@ deferUntilIdle(() => {
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
-      <SupabaseResilienceBanner />
+      <SupabaseResilienceMonitor />
       <App />
       <Suspense fallback={null}>
         <PWAInstallPrompt />
