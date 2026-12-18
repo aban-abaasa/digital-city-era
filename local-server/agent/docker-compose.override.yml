@@ -3,6 +3,24 @@
 # existing .env variables are shared with the Supabase services. The app and
 # gateway use HTTP and bind to loopback by default, or a selected LAN IP.
 services:
+  db:
+    # PostgreSQL must not store its live data on the extracted Windows ZIP
+    # directory. NTFS/VM bind mounts can prevent PostgreSQL from changing file
+    # ownership or atomically replacing files, which leaves supabase-db
+    # unhealthy during first boot. Keep the data inside Docker instead.
+    healthcheck:
+      start_period: 60s
+      retries: 30
+    volumes: !override
+      - ./volumes/db/realtime.sql:/docker-entrypoint-initdb.d/migrations/99-realtime.sql:Z
+      - ./volumes/db/webhooks.sql:/docker-entrypoint-initdb.d/init-scripts/98-webhooks.sql:Z
+      - ./volumes/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:Z
+      - ./volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:Z
+      - local-business-db-data:/var/lib/postgresql/data
+      - ./volumes/db/_supabase.sql:/docker-entrypoint-initdb.d/migrations/97-_supabase.sql:Z
+      - ./volumes/db/logs.sql:/docker-entrypoint-initdb.d/migrations/99-logs.sql:Z
+      - ./volumes/db/pooler.sql:/docker-entrypoint-initdb.d/migrations/99-pooler.sql:Z
+      - local-business-db-config:/etc/postgresql-custom
   business-local-app:
     image: nginx:stable-alpine3.24
     restart: unless-stopped
@@ -58,3 +76,8 @@ services:
       BUSINESS_SYNC_POLL_MS: ${BUSINESS_SYNC_POLL_MS:-15000}
 volumes:
   local-business-storage:
+    name: ${LOCAL_STORAGE_VOLUME_NAME:?Set LOCAL_STORAGE_VOLUME_NAME in the Supabase .env file}
+  local-business-db-data:
+    name: ${LOCAL_DATABASE_VOLUME_NAME:?Set LOCAL_DATABASE_VOLUME_NAME in the Supabase .env file}
+  local-business-db-config:
+    name: ${LOCAL_DATABASE_CONFIG_VOLUME_NAME:?Set LOCAL_DATABASE_CONFIG_VOLUME_NAME in the Supabase .env file}

@@ -210,13 +210,20 @@ install folder. For a Full install, use:
 cd D:\Servers\DigitalCityLocalServer
 $c = @('compose','--env-file','.env','--env-file','.env.local-sync','-f','docker-compose.yml','-f','docker-compose.local-business.yml')
 docker @c pull db api-gw auth rest realtime storage imgproxy meta functions studio supavisor
-docker @c up -d --wait db auth
+docker @c up -d --wait --wait-timeout 180 db auth
 Get-Content local-server\agent\sql\local-sync-storage.sql -Raw | docker @c exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1
-docker @c up -d --build --wait
+docker @c up -d --build --wait --wait-timeout 180
 ```
 
-`up -d --wait` can report a service as still starting on a first run; wait a
-minute and run the last command again.
+`up -d --wait --wait-timeout 180` gives a cold Windows Docker Desktop database
+three minutes to initialize. If `db` is unhealthy, collect the reason and
+retry the containers without deleting the database volume:
+
+```powershell
+docker @c logs --no-color --tail 160 db
+docker @c rm --stop --force db auth
+docker @c up -d --wait --wait-timeout 180 db auth
+```
 
 For Lite, include the Lite overlay in every Compose command and start only the
 Lite services (a bare `up -d` starts the Full service set):
@@ -225,10 +232,24 @@ Lite services (a bare `up -d` starts the Full service set):
 cd D:\Servers\DigitalCityLocalServer
 $c = @('compose','--env-file','.env','--env-file','.env.local-sync','-f','docker-compose.yml','-f','docker-compose.local-business.yml','-f','docker-compose.lite.yml')
 docker @c pull db api-gw auth rest
-docker @c up -d --wait db auth
+docker @c up -d --wait --wait-timeout 180 db auth
 Get-Content local-server\agent\sql\local-sync-storage.sql -Raw | docker @c exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1
-docker @c up -d --build --wait api-gw rest business-local-sync-agent business-local-app
+docker @c up -d --build --wait --wait-timeout 180 api-gw rest business-local-sync-agent business-local-app
 ```
+The installer performs the same DB/Auth recreation and retry automatically. The
+database, its encryption-key config, and Storage are stored in unique Docker
+named volumes, not the extracted Windows folder. Do not use `docker compose
+down -v`; that deletes local data. If the
+logs mention Windows containers, the legacy Hyper-V backend, or PostgreSQL
+permission errors, switch Docker Desktop to the WSL 2 based Linux engine and
+run the new ZIP again.
+
+If the failed attempt used an older ZIP that mounted PostgreSQL into the
+extracted folder, revoke that half-created node from **Offline server settings**
+and create a fresh pairing code before using this release in a new install
+folder. Docker will reuse any matching images already downloaded; the fix does
+not require deleting the image cache.
+
 If the installer fails **before** pairing (wrong prompt, bad folder), delete
 the half-made install folder and start again with a new folder name.
 
@@ -246,7 +267,8 @@ By default the app and API bind only to `127.0.0.1`. LAN mode binds only to the
 selected server address, uses HTTP, and should stay on a trusted business
 network. In Full/LAN mode, team messages are not private from other LAN users.
 Cloud synchronization uses a separate outbound connection and continues when
-internet is available in either mode.
+internet is available in either mode. The generated `.env` records the unique
+Docker volume names so a normal stop/start keeps the local database intact.
 
 ## After installation
 

@@ -12,6 +12,7 @@ const installerDir = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(installerDir, '..');
 const upstreamTag = 'self-hosted/v0.8.1';
 const composeMinimum = [2, 24, 4];
+const composeWaitTimeoutSeconds = 180;
 const localHost = '127.0.0.1';
 const installerProfiles = Object.freeze({
   '2gb-lite-20gb-disk': Object.freeze({ id: '2gb-lite-20gb-disk', title: '2 GB RAM Lite / 20 GB disk', edition: 'lite', minimumMemoryGB: 2, minimumDiskGB: 20 }),
@@ -30,7 +31,13 @@ function failIf(command, args, label, options = {}) {
     maxBuffer: 12 * 1024 * 1024,
   });
   if (result.error || result.status !== 0) {
-    const detail = options.showError ? String(result.stderr || result.error?.message || '').trim() : '';
+    const detail = options.showError
+      ? [result.stderr, result.stdout, result.error?.message]
+        .filter(Boolean)
+        .map(String)
+        .join('\n')
+        .trim()
+      : '';
     throw new Error(`${label}${detail ? `: ${detail.slice(-800)}` : ''}`);
   }
   return String(result.stdout || '').trim();
@@ -140,6 +147,53 @@ function runCompose(projectDir, envFiles, files, args, { input, inherit = true }
     inherit,
     showError: true,
   });
+}
+
+function printDatabaseDiagnostics(projectDir, envFiles, files) {
+  console.error('\nPostgres diagnostics (the database container output is usually the useful part):');
+  for (const [label, args] of [
+    ['container status', ['ps', '--all', 'db']],
+    ['database logs', ['logs', '--no-color', '--tail', '160', 'db']],
+  ]) {
+    try {
+      const output = runCompose(projectDir, envFiles, files, args, { inherit: false });
+      if (output) console.error(`\n${label}:\n${output}`);
+    } catch (diagnosticError) {
+      console.error(`\nCould not read ${label}: ${diagnosticError.message || diagnosticError}`);
+    }
+  }
+}
+
+function startDatabaseAndAuth(projectDir, envFiles, composeFiles) {
+  const startArgs = [
+    'up', '-d', '--wait', '--wait-timeout', String(composeWaitTimeoutSeconds), 'db', 'auth',
+  ];
+
+  try {
+    runCompose(projectDir, envFiles, composeFiles, startArgs);
+    return;
+  } catch {
+    console.warn('\nThe database did not become healthy on the first attempt.');
+    printDatabaseDiagnostics(projectDir, envFiles, composeFiles);
+    console.warn('\nThe installer will recreate only the DB/Auth containers and retry. Database volumes are preserved.');
+
+    try {
+      runCompose(projectDir, envFiles, composeFiles, ['rm', '--stop', '--force', 'db', 'auth'], { inherit: false });
+    } catch (removeError) {
+      console.warn(`Could not recreate the first DB/Auth containers: ${removeError.message || removeError}`);
+    }
+
+    try {
+      runCompose(projectDir, envFiles, composeFiles, startArgs);
+      return;
+    } catch (secondError) {
+      printDatabaseDiagnostics(projectDir, envFiles, composeFiles);
+      throw new Error(
+        `Postgres did not become healthy after two attempts. ${secondError.message || secondError}`
+        + ' Check the Postgres diagnostics above. On Windows, Docker Desktop must use the WSL 2 based engine; do not use Windows containers or the legacy Hyper-V backend.'
+      );
+    }
+  }
 }
 
 function createDesktopShortcut(serverHost) {
@@ -301,7 +355,14 @@ async function main() {
   envText = setEnvValue(envText, 'API_EXTERNAL_URL', `http://${serverHost}:8000/auth/v1`);
   envText = setEnvValue(envText, 'SITE_URL', `http://${serverHost}:8080`);
   envText = setEnvValue(envText, 'ADDITIONAL_REDIRECT_URLS', `http://${serverHost}:8080`);
-  envText = `${envText.trimEnd()}\nLOCAL_SERVER_BIND_IP=${serverHost}\n`;
+  const volumeSuffix = randomBytes(12).toString('hex');
+  const databaseVolumeName = `dce-local-db-${volumeSuffix}`;
+  const databaseConfigVolumeName = `dce-local-db-config-${volumeSuffix}`;
+  const storageVolumeName = `dce-local-storage-${volumeSuffix}`;
+  envText = `${envText.trimEnd()}\nLOCAL_SERVER_BIND_IP=${serverHost}\n`
+    + `LOCAL_DATABASE_VOLUME_NAME=${databaseVolumeName}\n`
+    + `LOCAL_DATABASE_CONFIG_VOLUME_NAME=${databaseConfigVolumeName}\n`
+    + `LOCAL_STORAGE_VOLUME_NAME=${storageVolumeName}\n`;
   envText = setEnvValue(envText, 'DISABLE_SIGNUP', 'true');
   envText = setEnvValue(envText, 'POOLER_TENANT_ID', 'digital-city-local');
   writeFileSync(join(targetDir, '.env'), envText, 'utf8');
@@ -364,7 +425,7 @@ async function main() {
   runCompose(targetDir, envFiles, composeFiles, ['pull', ...upstreamServices]);
   // The sync SQL uses auth.jwt(), which the auth service (GoTrue) only creates the first time it starts,
   // so auth must be up and healthy before the SQL runs.
-  runCompose(targetDir, envFiles, composeFiles, ['up', '-d', '--wait', 'db', 'auth']);
+  startDatabaseAndAuth(targetDir, envFiles, composeFiles);
 
   console.log('Creating local sync inbox/outbox tables...');
   const syncSql = readFileSync(join(installedAgent, 'sql', 'local-sync-storage.sql'), 'utf8');
@@ -374,7 +435,10 @@ async function main() {
   );
 
   console.log('\nStarting the local Supabase stack and sync transport...');
-  const startArgs = ['up', '-d', '--build', '--wait', ...(appServices || [])];
+  const startArgs = [
+    'up', '-d', '--build', '--wait', '--wait-timeout', String(composeWaitTimeoutSeconds),
+    ...(appServices || []),
+  ];
   try {
     runCompose(targetDir, envFiles, composeFiles, startArgs);
   } catch {

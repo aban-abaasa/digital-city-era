@@ -182,8 +182,10 @@ Official references:
 4. The installer claims one node per selected scope and stores its credentials
    in `.env.local-sync` on the server. For Both, paste the Store code first
    and Supplier code second, separated by a comma. It also
-   removes host-published Postgres/Supavisor ports and persists Storage in a
-   named Docker volume.
+   removes host-published Postgres/Supavisor ports and persists Storage and
+   PostgreSQL data and its encryption-key config in unique Docker named
+   volumes. PostgreSQL is not bind-mounted to the extracted Windows ZIP folder,
+   avoiding NTFS permission and file-locking problems during first boot.
 5. The installer serves the built app shell, creates a one-use setup code, and
    installs local staff sign-in. Store servers use Admin/Cashier accounts;
    supplier-only servers create a Supplier Admin. Full configures the
