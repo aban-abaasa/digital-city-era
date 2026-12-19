@@ -1,7 +1,7 @@
 // Bump this whenever a local-server app release changes the shell or lazy
 // chunks. Otherwise an installed PWA can keep serving the previous Admin
 // bundle even after the local update bridge has replaced the files on disk.
-const CACHE_NAME = 'supermartkera-v14';
+const CACHE_NAME = 'supermartkera-v15';
 // Installer archives are durable user downloads. Keep them in their own
 // cache so normal app deploys, Supabase outages, and app-shell cache cleanup
 // can never remove an archive an administrator already downloaded.
