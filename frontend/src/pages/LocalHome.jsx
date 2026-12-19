@@ -7,10 +7,10 @@ import { getLocalStaffSession } from '../services/localBusinessStaffService';
 import useSupermarketBranding from '../hooks/useSupermarketBranding';
 import './BusinessLocalServerSetup.css';
 
-// What this business server can do today, and what still needs the cloud app.
+// What still needs the cloud app. Local Admin, reports, inventory and cash
+// sales are served by this node and remain available during cloud outages.
 const NOT_YET = [
   ['Purchasing, supplier orders and stock transfers', 'Use the cloud app while online.'],
-  ['Reports and the admin dashboard', 'Use the cloud app while online.'],
   ['IcanEra wallet, bookings and deliveries', 'Use the cloud app while online.'],
 ];
 
@@ -114,6 +114,7 @@ const LocalHome = () => {
             <div className="bls-tiles">
               {!supplierOnlyServer && <Tile to="/cashier-portal" icon={FiShoppingCart} title="Cashier station" tag="Cash sales" text="Build a basket from this store’s local catalog and record cash sales." />}
               {!supplierOnlyServer && isAdmin && <Tile to="/local-inventory" icon={FiPackage} title="Products & inventory" text="Add and edit products, then review stock or record a reasoned stock change." />}
+              {!supplierOnlyServer && isAdmin && <Tile to="/admin-portal" icon={FiTrendingUp} title="Admin dashboard & reports" text="Review local sales and stock without depending on internet or cloud Supabase." />}
               {hasSupplierWorkspace && isAdmin && <Tile to="/supplier-local-inventory" icon={FiTrendingUp} title="Supplier stock and sales" text="View your company’s saved store stock, sales activity, and delivery suggestions." />}
               {isAdmin && <Tile to="/local-staff" icon={FiUsers} title="Manage local staff" text="Create Admin or Cashier accounts, hand over their PINs, and disable accounts." />}
               {isAdmin && <Tile to="/business-local-server" icon={FiMonitor} title="Server settings" text="This server’s status and how phones and tablets connect." />}

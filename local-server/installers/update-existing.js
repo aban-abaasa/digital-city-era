@@ -16,10 +16,11 @@ function required(path, label) {
   if (!existsSync(path)) fail(`The update bridge is missing ${label}.`);
 }
 
-function runCompose(targetRoot, composeFiles, args) {
+function runCompose(targetRoot, composeFiles, args, options = {}) {
+  const hasInput = Object.prototype.hasOwnProperty.call(options, 'input');
   const result = spawnSync('docker', ['compose', ...composeFiles, ...args], {
     cwd: targetRoot,
-    stdio: 'inherit',
+    ...(hasInput ? { input: options.input, stdio: ['pipe', 'inherit', 'inherit'] } : { stdio: 'inherit' }),
     windowsHide: true,
   });
   if (result.error) throw result.error;
@@ -33,6 +34,7 @@ function removeIfPresent(path) {
 async function main() {
   required(join(packageRoot, 'agent', 'src', 'index.js'), 'the new sync agent');
   required(join(packageRoot, 'agent', 'docker-compose.override.yml'), 'the new Compose update mount');
+  required(join(packageRoot, 'agent', 'sql', 'ADD_BUSINESS_LOCAL_PRODUCT_DELETION.sql'), 'the local product-deletion migration');
   required(join(packageRoot, 'web', 'app', 'index.html'), 'the new app shell');
   required(join(packageRoot, 'release.json'), 'release metadata');
 
@@ -112,6 +114,11 @@ async function main() {
     appReplaced = true;
     cpSync(join(packageRoot, 'agent'), installedAgent, { recursive: true, force: true });
     cpSync(join(packageRoot, 'agent', 'docker-compose.override.yml'), composeOverride, { force: true });
+    console.log('\nApplying the local product-deletion migration...');
+    runCompose(targetRoot, composeFiles,
+      ['exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+      { input: readFileSync(join(installedAgent, 'sql', 'ADD_BUSINESS_LOCAL_PRODUCT_DELETION.sql'), 'utf8') }
+    );
     cpSync(packageReleaseFile, releaseFile, { force: true });
     releaseWritten = true;
     metadataWriteStarted = true;
