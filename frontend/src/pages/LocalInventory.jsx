@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { FiArrowLeft, FiCheck, FiClock, FiEdit2, FiPackage, FiPlus, FiRefreshCw, FiSearch, FiTrash2, FiX } from 'react-icons/fi';
 import { useAuth } from '../contexts/AuthContext';
@@ -468,9 +468,12 @@ const LocalInventory = () => {
   const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(null);
   const [adding, setAdding] = useState(false);
+  const refreshInFlight = useRef(false);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async ({ silent = false } = {}) => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    if (!silent) setLoading(true);
     setError('');
     try {
       const [rows, waiting] = await Promise.all([listInventory(), getPendingStock().catch(() => ({}))]);
@@ -479,11 +482,28 @@ const LocalInventory = () => {
     } catch (requestError) {
       setError(requestError.message || 'Could not load the inventory.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+      refreshInFlight.current = false;
     }
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    refresh();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refresh({ silent: true });
+    };
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    // The sync agent writes new cloud products into the local catalog in the
+    // background. Keep this already-open Admin list current without requiring
+    // the Admin to reopen the page after every online sync.
+    const timer = window.setInterval(refreshWhenVisible, 10000);
+    return () => {
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
 
   useEffect(() => {
     if (!notice) return undefined;
