@@ -182,6 +182,7 @@ export default function LocalServerUpdateControl({
         businessType,
         businessId,
         nodeId: selectedNode.nodeId,
+        activeNodeCount: state.nextNodes.filter((node) => !node.revokedAt).length,
         releaseVersion: manifest.version,
         manifestUrl: manifest.manifestUrl,
         manifestSha256: manifest.manifestSha256,

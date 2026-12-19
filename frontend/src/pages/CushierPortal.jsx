@@ -56,6 +56,13 @@ import { MOBILE_CARD_METHOD_ID, MOBILE_CARD_METHOD_NAME, mobileCardAmountProblem
 import { DIGITAL_CARD_CHOOSER_ID, DIGITAL_CARD_CHOOSER_NAME, digitalCardAmountProblem } from '../utils/digitalCardPayment';
 import { findProductByBarcode } from '../utils/barcodeHelper';
 import { recordLocalCashSale } from '../services/localCashSaleService';
+import { listLocalCatalog } from '../services/localInventoryService';
+import {
+  getPendingLocalCashSalesCount,
+  initLocalCashSaleSync,
+  onLocalCashSaleSyncStateChange,
+  queueLocalCashSale,
+} from '../services/localCashSaleQueue';
 import '../styles/supermartkera-portals.css';
 import '../components/adminDashboard/AdminDashboardHome.css';
 import './CushierPortal.css';
@@ -122,7 +129,7 @@ const CashierPortal = () => {
   const [jobStatus, setJobStatus] = useState('pending');
   const [billLater, setBillLater] = useState(false);
   // Cash sales recorded while offline, queued in posOfflineQueue's IndexedDB
-  // and not yet synced to Supabase — see processPayment's offline branch.
+  // (or the local-server queue) and not yet synced — see processPayment.
   const [pendingSalesCount, setPendingSalesCount] = useState(0);
   // Browser's own connectivity flag — drives the offline banner. Whether the
   // *backend* is reachable is decided per request (see isNetworkFailure).
@@ -456,6 +463,21 @@ const CashierPortal = () => {
   // remember to press, same auto-sync-on-reconnect pattern as ICAN's
   // offlineAuthManager/syncManager.
   useEffect(() => {
+    if (supabaseConfig.localBusinessServer) {
+      getPendingLocalCashSalesCount().then(setPendingSalesCount).catch(() => {});
+      const stopSync = initLocalCashSaleSync();
+      const unsubscribe = onLocalCashSaleSyncStateChange((state) => {
+        if (state.status === 'synced' || state.status === 'sync-error') {
+          getPendingLocalCashSalesCount().then(setPendingSalesCount).catch(() => {});
+          if (state.synced > 0) {
+            toast.success(`🔄 Synced ${state.synced} local cash sale${state.synced !== 1 ? 's' : ''} to this server.`);
+            loadersRef.current.loadProducts?.();
+          }
+        }
+      });
+      return () => { stopSync(); unsubscribe(); };
+    }
+
     getPendingSalesCount().then(setPendingSalesCount).catch(() => {});
     const stopSync = initPosOfflineSync({ transactionService, inventoryService });
     const unsubscribe = onSyncStateChange((state) => {
@@ -561,34 +583,42 @@ const CashierPortal = () => {
       // continue in the background while the saved products remain usable.
       if (!hasSavedCatalog && !productsRef.current.length) setProductsLoading(true);
 
-      // Reads every row of a store's table (the API returns at most 1000 per
-      // request) — the saved offline copy has to hold the whole catalog, not
-      // the first 100 products. Ordered by id so pages can't overlap or skip.
+      // Reads every row of a store's table. Cursor paging is important here:
+      // PostgREST may return fewer rows than requested because of its own
+      // maximum-row setting; offset paging would then skip the rows between
+      // pages and make the till stop part-way through the alphabet.
       const fetchAllRows = async (buildQuery, orderColumn = 'id') => {
-        const PAGE_SIZE = 1000;
-        const MAX_ROWS = 20000;
+        const PAGE_SIZE = 500;
+        const MAX_PAGES = 2000;
         const rows = [];
-        for (let from = 0; from < MAX_ROWS; from += PAGE_SIZE) {
-          const { data, error } = await buildQuery().order(orderColumn).range(from, from + PAGE_SIZE - 1);
+        let lastValue = null;
+        for (let pageNumber = 0; pageNumber < MAX_PAGES; pageNumber += 1) {
+          let query = buildQuery().order(orderColumn).limit(PAGE_SIZE);
+          if (lastValue) query = query.gt(orderColumn, lastValue);
+          const { data, error } = await query;
           if (error) return { data: [], error };
-          rows.push(...(data || []));
-          if (!data || data.length < PAGE_SIZE) break;
+          const page = data || [];
+          if (!page.length) break;
+          rows.push(...page);
+          const nextLastValue = page[page.length - 1]?.[orderColumn];
+          if (!nextLastValue || nextLastValue === lastValue) {
+            return { data: [], error: new Error(`The local catalog returned an invalid ${orderColumn} cursor.`) };
+          }
+          lastValue = nextLastValue;
+        }
+        if (lastValue && rows.length >= MAX_PAGES * PAGE_SIZE) {
+          return { data: [], error: new Error('The product catalog is larger than the supported page limit.') };
         }
         return { data: rows, error: null };
       };
 
       if (supabaseConfig.localBusinessServer) {
-        const catalogResult = await fetchAllRows(
-          () => supabase
-            .from('business_local_catalog')
-            .select('product_id, name, sku, barcode, price, selling_price, tax_rate, tax_included, category_id, inventory_mode, is_active, current_stock, reserved_stock')
-            .eq('business_id', supermarketId)
-            // Admin inventory treats legacy NULL status values as active.
-            // Keep those products available to POS while still excluding
-            // products explicitly deactivated by the admin.
-            .or('is_active.eq.true,is_active.is.null'),
-          'product_id'
-        );
+        let catalogResult;
+        try {
+          catalogResult = { data: await listLocalCatalog({ businessId: supermarketId }), error: null };
+        } catch (error) {
+          catalogResult = { data: [], error };
+        }
 
         if (catalogResult.error) {
           console.warn('Local catalog is unavailable:', catalogResult.error);
@@ -2071,9 +2101,12 @@ const CashierPortal = () => {
 
       if (!localSaleAttemptIdRef.current) localSaleAttemptIdRef.current = generateTransactionId();
       setPaymentProcessing(true);
+      let soldAt;
+      let items;
+      let localSale;
       try {
-        const soldAt = new Date().toISOString();
-        const items = currentTransaction.items.map((item) => ({
+        soldAt = new Date().toISOString();
+        items = currentTransaction.items.map((item) => ({
           ...item,
           // The cart's `price` is the effective price after batch, variant or
           // quantity-tier adjustments; send it explicitly for server validation.
@@ -2081,7 +2114,7 @@ const CashierPortal = () => {
           product_id: item.id,
           tax_included: item.tax_included ?? (cashierProfile.tax_included !== false),
         }));
-        const savedSale = await recordLocalCashSale({
+        localSale = {
           items,
           subtotal: currentTransaction.subtotal,
           tax: currentTransaction.tax,
@@ -2097,7 +2130,8 @@ const CashierPortal = () => {
           location: cashierProfile.location || 'Business LAN',
           clientTransactionId: localSaleAttemptIdRef.current,
           soldAt,
-        });
+        };
+        const savedSale = await recordLocalCashSale(localSale);
 
         const savedItems = Array.isArray(savedSale.items) && savedSale.items.length ? savedSale.items : items;
         const receiptItems = savedItems.map((savedItem, index) => {
@@ -2163,11 +2197,77 @@ const CashierPortal = () => {
         toast.success(`Cash sale saved on this server. Receipt: ${savedSale.receiptNumber}`);
         loadProductsFromSupabase();
       } catch (error) {
-        setPaymentResult({
-          success: false,
-          error: error.message || 'Could not save the local cash sale.',
-          paymentMethod: paymentMethod?.name || 'Cash (UGX)',
-        });
+        if (isNetworkFailure(error)) {
+          try {
+            // The cash has already been collected. Keep the sale on this till
+            // and replay the same local RPC when the node is reachable again;
+            // its clientTransactionId makes a request that completed just
+            // before a network drop safe to retry.
+            await queueLocalCashSale(localSale);
+            const pendingReceipt = {
+              success: true,
+              id: null,
+              localServerSale: true,
+              pendingLocalServer: true,
+              transactionId: localSale.clientTransactionId,
+              receiptNumber: `PENDING-${localSale.clientTransactionId}`,
+              amount: currentTransaction.total,
+              fee: 0,
+              finalAmount: currentTransaction.total,
+              paymentMethod: 'Cash (UGX)',
+              timestamp: soldAt,
+              taxIncluded: cashierProfile.tax_included !== false,
+              amountPaid,
+              changeGiven: Math.max(0, amountPaid - currentTransaction.total),
+              paymentStatus: 'paid',
+              balanceDue: 0,
+              receipt: {
+                items,
+                subtotal: currentTransaction.subtotal,
+                tax: currentTransaction.tax,
+                total: currentTransaction.total,
+                cashier: cashierProfile.name,
+                register: cashierProfile.register,
+                location: cashierProfile.location || 'Business LAN',
+              },
+            };
+            setPaymentResult(pendingReceipt);
+            presentReceipt(pendingReceipt, { compact: true });
+
+            const soldByProduct = new Map();
+            items.forEach((item) => {
+              const productId = String(item.id || item.product_id || '');
+              if (productId) soldByProduct.set(productId, (soldByProduct.get(productId) || 0) + Number(item.quantity || 0));
+            });
+            const updatedProducts = products.map((product) => {
+              const quantity = soldByProduct.get(String(product.id));
+              if (!quantity || product.inventoryMode !== 'stock_controlled') return product;
+              const stock = Math.max(0, Number(product.stock || 0) - quantity);
+              const reserved = Number(product.reserved_stock || 0);
+              return { ...product, stock, available_stock: Math.max(0, stock - reserved) };
+            });
+            setProducts(updatedProducts);
+            if (supabaseConfig.businessId) {
+              void saveCatalog(supabaseConfig.businessId, updatedProducts, { keepSavedAt: true });
+            }
+            localSaleAttemptIdRef.current = null;
+            clearCompletedSale();
+            setPendingSalesCount((count) => count + 1);
+            toast.success('Sale recorded on this till. It will sync to the local server automatically.');
+          } catch (queueError) {
+            setPaymentResult({
+              success: false,
+              error: queueError.message || 'The local server is unavailable and this till could not save a pending sale.',
+              paymentMethod: paymentMethod?.name || 'Cash (UGX)',
+            });
+          }
+        } else {
+          setPaymentResult({
+            success: false,
+            error: error.message || 'Could not save the local cash sale.',
+            paymentMethod: paymentMethod?.name || 'Cash (UGX)',
+          });
+        }
       } finally {
         setPaymentProcessing(false);
       }

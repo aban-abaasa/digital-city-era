@@ -154,6 +154,16 @@ deferUntilIdle(() => {
     .catch(() => undefined)
 })
 
+// Local-server cash sales are replayed against the LAN database, not the
+// cloud Supabase project. Start this beside the cloud POS queue so a sale made
+// while the node is briefly unreachable is still synced even if the cashier
+// later opens the Admin screen first.
+deferUntilIdle(() => {
+  import('./services/localCashSaleQueue.js')
+    .then(({ startGlobalLocalCashSaleSync }) => startGlobalLocalCashSaleSync())
+    .catch(() => undefined)
+})
+
 // The legacy mock adapter is only needed by a few development-only screens.
 // Load it after boot so it cannot slow the public/login/cashier first paint.
 deferUntilIdle(() => {

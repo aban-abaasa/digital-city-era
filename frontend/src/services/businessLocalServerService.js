@@ -54,15 +54,47 @@ export const businessLocalServerService = {
     return requireSuccess(data, error);
   },
 
-  async requestServerUpdate({ businessType, businessId, nodeId, releaseVersion, manifestUrl, manifestSha256 }) {
-    const { data, error } = await supabase.rpc('request_business_local_server_update', {
+  async requestServerUpdate({ businessType, businessId, nodeId, releaseVersion, manifestUrl, manifestSha256, activeNodeCount = 1 }) {
+    const targetArgs = {
       ...businessArgs({ businessType, businessId }),
       p_node_id: nodeId,
       p_release_version: releaseVersion,
       p_manifest_url: manifestUrl,
       p_manifest_sha256: manifestSha256,
+    };
+    const { data, error } = await supabase.rpc('request_business_local_server_update', targetArgs);
+    if (!error) return requireSuccess(data, error);
+
+    // Older cloud projects have ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql but not
+    // its targeted follow-up migration. Keep one-server installations usable
+    // while they are being upgraded. The old function broadcasts to every
+    // paired node, so never use this compatibility path when more than one
+    // active node exists.
+    const targetingMissing = /could not find the function|schema cache|pgrst202|does not exist/i.test(
+      `${error.code || ''} ${error.message || ''}`
+    );
+    if (!targetingMissing) throw error;
+    if (Number(activeNodeCount) > 1) {
+      throw new Error('The cloud update targeting migration is missing. Apply ADD_BUSINESS_LOCAL_SERVER_UPDATE_TARGETING.sql before updating when more than one local server is paired.');
+    }
+
+    const legacyResult = await supabase.rpc('request_business_local_server_update', {
+      ...businessArgs({ businessType, businessId }),
+      p_release_version: releaseVersion,
+      p_manifest_url: manifestUrl,
+      p_manifest_sha256: manifestSha256,
     });
-    return requireSuccess(data, error);
+    const legacy = requireSuccess(legacyResult.data, legacyResult.error);
+    const updates = await this.listServerUpdates({ businessType, businessId });
+    const queued = updates.find((update) => (
+      update.nodeId === nodeId
+      && update.releaseVersion === releaseVersion
+      && ['requested', 'downloading', 'installing', 'active'].includes(update.status)
+    ));
+    if (!queued?.updateId) {
+      throw new Error('The older cloud update function accepted the request but did not return a trackable update for the selected server. Apply the latest local-server update migration and try again.');
+    }
+    return { ...legacy, updateId: queued.updateId, nodeId, releaseVersion, legacyCompatibility: true };
   },
 
   async listServerUpdates({ businessType, businessId }) {

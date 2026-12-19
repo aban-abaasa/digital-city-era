@@ -350,7 +350,13 @@ const fetchWithSupabaseRetry = async (url, init = {}, attempt = 0, options = {})
     recordSupabaseFailure(endpoint, circuitError, { timedOut: true });
     const fallback = await tryReadFallback(requestUrl, method, init.headers, endpoint);
     if (fallback) return fallback;
-    if (!options.skipOutbox) await queueFailedWrite(requestUrl, method, init, RESILIENCE_CLASSIFICATION.TRANSIENT_DEGRADED, circuitError);
+    // Local-server writes have their own local-first queues (cash sales in
+    // particular must preserve the local staff JWT and be replayed against
+    // this node, never against the cloud outbox). Cloud deployments keep the
+    // generic Supabase outbox behavior.
+    if (!options.skipOutbox && !runtimeConfig.localBusinessServer) {
+      await queueFailedWrite(requestUrl, method, init, RESILIENCE_CLASSIFICATION.TRANSIENT_DEGRADED, circuitError);
+    }
     throw circuitError;
   }
 
@@ -389,7 +395,9 @@ const fetchWithSupabaseRetry = async (url, init = {}, attempt = 0, options = {})
     if (!canRetry) {
       const fallback = await tryReadFallback(requestUrl, method, init.headers, endpoint);
       if (fallback) return fallback;
-      if (!options.skipOutbox) await queueFailedWrite(requestUrl, method, init, classification, error);
+      if (!options.skipOutbox && !runtimeConfig.localBusinessServer) {
+        await queueFailedWrite(requestUrl, method, init, classification, error);
+      }
       throw error;
     }
     await waitBeforeRetry(SUPABASE_RETRY_DELAYS_MS[attempt], callerSignal);
@@ -420,7 +428,9 @@ const fetchWithSupabaseRetry = async (url, init = {}, attempt = 0, options = {})
 
   const fallback = await tryReadFallback(requestUrl, method, init.headers, endpoint);
   if (fallback) return fallback;
-  if (!options.skipOutbox) await queueFailedWrite(requestUrl, method, init, classification, response);
+  if (!options.skipOutbox && !runtimeConfig.localBusinessServer) {
+    await queueFailedWrite(requestUrl, method, init, classification, response);
+  }
   return response;
 };
 

@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, supabaseConfig } from './supabase';
 
 // Stock on a business LAN server. Products are the read-only catalog mirrored from the cloud store;
 // changes are made through business_local_adjust_stock(), which updates the local number straight
@@ -35,31 +35,58 @@ const unwrap = (data, error, fallback) => {
   return data;
 };
 
-export async function listInventory() {
-  // PostgREST applies a server-side maximum row count even when the client
-  // asks for a large limit. Loading one page here made the inventory search
-  // appear to stop alphabetically (for example, products near Z were absent).
-  // Fetch stable, small pages so the local admin can search the complete
-  // catalog without depending on the cloud server's row-limit setting.
-  const pageSize = 200;
-  const rows = [];
+const LOCAL_CATALOG_COLUMNS = 'product_id,name,sku,barcode,price,selling_price,tax_rate,tax_included,category_id,inventory_mode,is_active,current_stock,reserved_stock,minimum_stock,reorder_point,stock_updated_at';
 
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabase
+// PostgREST can impose a maximum row count that is smaller than the range the
+// client requested. Offset paging then silently skips rows (and the old
+// `page.length < pageSize` check incorrectly treated a capped page as EOF).
+// Cursor paging never skips: every next request starts after the last product
+// ID actually returned by the previous request. It therefore works with the
+// default PostgREST cap, a customised cap, and catalogs larger than that cap.
+export async function listLocalCatalog({ businessId = supabaseConfig.businessId, includeInactive = false } = {}) {
+  if (!businessId) return [];
+
+  const rows = [];
+  const pageSize = 500;
+  const maxPages = 2000;
+  let lastProductId = null;
+
+  for (let pageNumber = 0; pageNumber < maxPages; pageNumber += 1) {
+    let query = supabase
       .from('business_local_catalog')
-      .select('product_id,name,sku,barcode,selling_price,tax_rate,current_stock,minimum_stock,reorder_point,inventory_mode,stock_updated_at')
-      .eq('is_active', true)
-      .order('name', { ascending: true })
+      .select(LOCAL_CATALOG_COLUMNS)
+      .eq('business_id', businessId)
       .order('product_id', { ascending: true })
-      .range(from, from + pageSize - 1);
+      .limit(pageSize);
+    if (!includeInactive) query = query.or('is_active.eq.true,is_active.is.null');
+    if (lastProductId) query = query.gt('product_id', lastProductId);
+
+    const { data, error } = await query;
     if (error) throw new Error(error.message || 'Could not load the product list.');
 
     const page = data || [];
+    if (page.length === 0) break;
     rows.push(...page);
-    if (page.length < pageSize) break;
+
+    const nextLastProductId = page[page.length - 1]?.product_id;
+    if (!nextLastProductId || nextLastProductId === lastProductId) {
+      throw new Error('The local product list returned an invalid page cursor.');
+    }
+    lastProductId = nextLastProductId;
   }
 
-  return rows;
+  if (lastProductId && rows.length >= maxPages * pageSize) {
+    throw new Error('The local product list is larger than the supported page limit.');
+  }
+
+  return rows.sort((left, right) => (
+    String(left.name || '').localeCompare(String(right.name || ''), undefined, { sensitivity: 'base' })
+    || String(left.product_id).localeCompare(String(right.product_id))
+  ));
+}
+
+export async function listInventory() {
+  return listLocalCatalog();
 }
 
 // { [productId]: { delta, changes } } for changes the cloud has not confirmed yet

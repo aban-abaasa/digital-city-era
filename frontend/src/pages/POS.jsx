@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'react-toastify';
 import { supabase as sharedSupabase, supabaseConfig } from '../services/supabase';
+import { listLocalCatalog } from '../services/localInventoryService';
 import inventoryService from '../services/inventorySupabaseService';
 import { calculateTaxTotals, getTaxTreatmentLabel } from '../utils/taxPricing';
 import ReceiptModal from '../components/ReceiptModal';
@@ -278,14 +279,7 @@ const POS = () => {
           return;
         }
 
-        const { data, error } = await supabase
-          .from('business_local_catalog')
-          .select('product_id, name, price, selling_price, tax_rate, barcode, sku, category_id, is_active, current_stock')
-          .eq('business_id', supabaseConfig.businessId)
-          .eq('is_active', true)
-          .order('name')
-          .limit(1000);
-        if (error) throw error;
+        const data = await listLocalCatalog({ businessId: supabaseConfig.businessId });
 
         setProducts((data || []).map((product) => ({
           _id: product.product_id,
