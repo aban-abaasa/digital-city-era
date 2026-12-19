@@ -1,6 +1,6 @@
 {
   "product": "digital-city-era-local-server",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "updateProtocol": 1,
   "appUpdateMode": "verified-atomic-web",
   "databaseChanges": "manual-or-explicit-migration"
