@@ -1,5 +1,0 @@
-<<<<<<<< HEAD:frontend/public/downloads/business-local-server-update/assets/localBusinessSettingsService-CfV2AuOg.js
-import{b as s,s as t}from"./index-B8uol_-6.js";let e=null;async function n(){return s.localBusinessServer?e||(e=t.rpc("business_local_get_store_profile").then(({data:r,error:o})=>{if(o)throw new Error(o.message||"Could not load this local server store name.");if(!r?.success)throw new Error(r?.error||"Could not load this local server store name.");return String(r.storeName||"").trim()||"Your Store"}).catch(r=>{throw e=null,r}),e):null}export{n as g};
-========
-import{b as s,s as t}from"./index-IdciPet0.js";let e=null;async function n(){return s.localBusinessServer?e||(e=t.rpc("business_local_get_store_profile").then(({data:r,error:o})=>{if(o)throw new Error(o.message||"Could not load this local server store name.");if(!r?.success)throw new Error(r?.error||"Could not load this local server store name.");return String(r.storeName||"").trim()||"Your Store"}).catch(r=>{throw e=null,r}),e):null}export{n as g};
->>>>>>>> origin/main:frontend/public/downloads/business-local-server-update/assets/localBusinessSettingsService-CTFaJJfK.js
