@@ -34,7 +34,7 @@ function removeIfPresent(path) {
 async function main() {
   required(join(packageRoot, 'agent', 'src', 'index.js'), 'the new sync agent');
   required(join(packageRoot, 'agent', 'docker-compose.override.yml'), 'the new Compose update mount');
-  required(join(packageRoot, 'agent', 'sql', 'ADD_BUSINESS_LOCAL_PRODUCT_DELETION.sql'), 'the local product-deletion migration');
+  required(join(packageRoot, 'agent', 'sql', 'local-sync-storage.sql'), 'the local sync storage schema');
   required(join(packageRoot, 'web', 'app', 'index.html'), 'the new app shell');
   required(join(packageRoot, 'release.json'), 'release metadata');
 
@@ -47,7 +47,7 @@ async function main() {
   required(join(targetRoot, 'local-server', 'web', 'app'), 'the existing app shell');
   required(join(targetRoot, 'local-server', 'agent'), 'the existing sync agent');
 
-  const confirmation = await ask('This changes only the app shell and sync agent, keeps Docker data volumes, and creates a rollback copy. Type UPDATE to continue');
+  const confirmation = await ask('This updates the app shell and sync agent, reapplies the local sync schema, keeps Docker data volumes, and creates a rollback copy. Type UPDATE to continue');
   if (confirmation !== 'UPDATE') fail('Update cancelled.');
 
   const release = JSON.parse(readFileSync(join(packageRoot, 'release.json'), 'utf8'));
@@ -114,10 +114,10 @@ async function main() {
     appReplaced = true;
     cpSync(join(packageRoot, 'agent'), installedAgent, { recursive: true, force: true });
     cpSync(join(packageRoot, 'agent', 'docker-compose.override.yml'), composeOverride, { force: true });
-    console.log('\nApplying the local product-deletion migration...');
+    console.log('\nRepairing the complete local sync schema (including product deletion and cash sales)...');
     runCompose(targetRoot, composeFiles,
       ['exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
-      { input: readFileSync(join(installedAgent, 'sql', 'ADD_BUSINESS_LOCAL_PRODUCT_DELETION.sql'), 'utf8') }
+      { input: readFileSync(join(installedAgent, 'sql', 'local-sync-storage.sql'), 'utf8') }
     );
     cpSync(packageReleaseFile, releaseFile, { force: true });
     releaseWritten = true;
@@ -148,7 +148,7 @@ async function main() {
     try { runCompose(targetRoot, composeFiles, ['up', '-d', '--build', 'business-local-sync-agent', 'business-local-app']); } catch (restartError) {
       console.error(`Automatic rollback restored files but the old services did not restart: ${restartError.message}`);
     }
-    throw new Error('The previous app and configuration were restored. No database volume was changed.');
+    throw new Error('The previous app and configuration were restored. The database volume was not replaced; any completed idempotent schema repair remains in place.');
   } finally {
     removeIfPresent(stagedApp);
   }

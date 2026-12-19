@@ -25,7 +25,7 @@ const OFFLINE_INSTALLERS = [
 const OFFLINE_UPDATE_BRIDGE = {
   href: '/downloads/business-local-server-updater.zip',
   title: 'One-time update bridge',
-  detail: 'For servers installed with an older ZIP',
+  detail: 'Repairs older servers and local database functions',
 };
 
 const readAsDataUrl = (file) => new Promise((resolve, reject) => {

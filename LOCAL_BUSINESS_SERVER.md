@@ -152,17 +152,20 @@ app folders are retained for rollback. Runtime configuration, `.env` files,
 Docker Compose data, PostgreSQL, Storage, receipts, staff accounts, and queued
 sales are not part of the update payload.
 
-The update agent has no Docker socket and the update migration contains no SQL
-or Docker-volume operation. A failed download or failed promotion leaves the
-current app in place; a promotion failure restores the previous app before the
-request is marked failed.
+The online update agent has no Docker socket and changes only the static app
+shell. It does not run database SQL. A failed download or failed promotion
+leaves the current app in place; a promotion failure restores the previous app
+before the request is marked failed.
 
 An installation made with an older ZIP cannot receive this control message
 because its old agent does not know the update protocol. Those hosts need one
 supervised bootstrap using the published `business-local-server-updater.zip`.
 That bridge stops only the local app and sync agent, backs up the old app and
-agent, installs the updater-capable files, and restores them if startup fails.
-Once it completes, later updates are one click from the online Admin page.
+agent, installs the updater-capable files, reapplies the complete local sync
+schema (including the product-deletion and cash-sale RPCs), and restores the
+previous files if startup fails. It keeps the PostgreSQL data volume and all
+receipts, products, staff, and queued sales. Once it completes, later updates
+are one click from the online Admin page.
 
 ## What the Supabase installer does
 

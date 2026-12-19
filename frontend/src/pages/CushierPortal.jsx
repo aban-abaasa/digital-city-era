@@ -40,7 +40,8 @@ import {
 import { queueSale, initPosOfflineSync, onSyncStateChange, getPendingSalesCount, generateTransactionId } from '../services/posOfflineQueue';
 import {
   saveCatalog, loadCatalog, saveCachedProfile, loadCachedProfile,
-  getCachedIdentity, loadPortalSnapshot, savePortalSnapshot, saveCachedIdentity, isNetworkFailure, precacheAppForOffline
+  getCachedIdentity, getCachedAuthUserId, loadPortalSnapshot, savePortalSnapshot, saveCachedIdentity,
+  getPosDraftKey, loadPosDraft, savePosDraft, clearPosDraft, isNetworkFailure, precacheAppForOffline
 } from '../services/posOfflineCache';
 import { supabase, supabaseConfig } from '../services/supabase';
 import { clearLocalStaffSession, getLocalStaffSession } from '../services/localBusinessStaffService';
@@ -55,13 +56,14 @@ import CashierDigitalCardModal from '../components/CashierDigitalCardModal';
 import { MOBILE_CARD_METHOD_ID, MOBILE_CARD_METHOD_NAME, mobileCardAmountProblem } from '../utils/mobileCardPayment';
 import { DIGITAL_CARD_CHOOSER_ID, DIGITAL_CARD_CHOOSER_NAME, digitalCardAmountProblem } from '../utils/digitalCardPayment';
 import { findProductByBarcode } from '../utils/barcodeHelper';
-import { recordLocalCashSale } from '../services/localCashSaleService';
 import { listLocalCatalog } from '../services/localInventoryService';
 import {
   getPendingLocalCashSalesCount,
   initLocalCashSaleSync,
   onLocalCashSaleSyncStateChange,
   queueLocalCashSale,
+  commitLocalCashSale,
+  syncPendingLocalCashSales,
 } from '../services/localCashSaleQueue';
 import '../styles/supermartkera-portals.css';
 import '../components/adminDashboard/AdminDashboardHome.css';
@@ -93,6 +95,18 @@ const CashierPortal = () => {
   });
   const [paymentModal, setPaymentModal] = useState(false);
   const localSaleAttemptIdRef = useRef(null);
+  const posDraftKey = getPosDraftKey({
+    scope: supabaseConfig.localBusinessServer ? 'local-cashier' : 'cloud-cashier',
+    businessId: supabaseConfig.localBusinessServer
+      ? supabaseConfig.businessId
+      : getCachedIdentity()?.supermarketId,
+    userId: supabaseConfig.localBusinessServer
+      ? getLocalStaffSession()?.user?.id
+      : (getCachedAuthUserId() || getCachedIdentity()?.userId),
+  });
+  const posDraftHydratedRef = useRef(false);
+  const posDraftWriteRef = useRef(0);
+  const [posRefreshing, setPosRefreshing] = useState(false);
   useBackLayer(paymentModal, () => setPaymentModal(false));
   const [showMobileCartPage, setShowMobileCartPage] = useState(false);
   // Let a cashier focus either the catalogue/scanner or the customer basket
@@ -114,6 +128,58 @@ const CashierPortal = () => {
     window.addEventListener('resize', closeCartOnWideScreen);
     return () => window.removeEventListener('resize', closeCartOnWideScreen);
   }, []);
+
+  // Keep the active basket on the device. A reload, reconnect, or safe POS
+  // refresh must not turn already-scanned goods into an empty transaction.
+  useEffect(() => {
+    let active = true;
+    posDraftHydratedRef.current = false;
+    if (!posDraftKey) {
+      posDraftHydratedRef.current = true;
+      return undefined;
+    }
+
+    loadPosDraft(posDraftKey)
+      .then((snapshot) => {
+        if (!active) return;
+        const draft = snapshot?.value;
+        if (draft?.transaction && Array.isArray(draft.transaction.items) && draft.transaction.items.length) {
+          setCurrentTransaction((current) => ({
+            ...current,
+            ...draft.transaction,
+            items: draft.transaction.items,
+          }));
+          if (typeof draft.cashReceived === 'string') setCashReceived(draft.cashReceived);
+          if (typeof draft.billLater === 'boolean') setBillLater(draft.billLater);
+          if (draft.jobStatus) setJobStatus(draft.jobStatus);
+          toast.info('Your unsent POS basket was restored from this device.', { autoClose: 5000 });
+        }
+      })
+      .catch((error) => console.warn('[POS draft] restore failed:', error))
+      .finally(() => {
+        if (active) posDraftHydratedRef.current = true;
+      });
+
+    return () => { active = false; };
+  }, [posDraftKey]);
+
+  useEffect(() => {
+    if (!posDraftHydratedRef.current || !posDraftKey) return;
+    const draft = {
+      transaction: currentTransaction,
+      cashReceived,
+      billLater,
+      jobStatus,
+    };
+    if (!currentTransaction.items?.length) {
+      clearPosDraft(posDraftKey).catch((error) => console.warn('[POS draft] clear failed:', error));
+      return;
+    }
+    const writeId = ++posDraftWriteRef.current;
+    savePosDraft(posDraftKey, draft).catch((error) => {
+      if (writeId === posDraftWriteRef.current) console.warn('[POS draft] save failed:', error);
+    });
+  }, [posDraftKey, currentTransaction, cashReceived, billLater, jobStatus]);
   const [showIcanReceiveModal, setShowIcanReceiveModal] = useState(false);
   const [showMobileCardModal, setShowMobileCardModal] = useState(false);
   const [showDigitalCardModal, setShowDigitalCardModal] = useState(false);
@@ -833,6 +899,28 @@ const CashierPortal = () => {
         productRefreshQueuedRef.current = false;
         window.setTimeout(() => loadersRef.current.loadProducts?.(), 250);
       }
+    }
+  };
+
+  const refreshPosSafely = async () => {
+    if (posRefreshing) return;
+    setPosRefreshing(true);
+    try {
+      // The draft effect already mirrors the basket synchronously. Await one
+      // write here as an extra guarantee before replacing the catalog view.
+      if (posDraftKey && currentTransaction.items.length) {
+        await savePosDraft(posDraftKey, { transaction: currentTransaction, cashReceived, billLater, jobStatus });
+      }
+      if (supabaseConfig.localBusinessServer) {
+        await syncPendingLocalCashSales({ quiet: true });
+        setPendingSalesCount(await getPendingLocalCashSalesCount());
+      }
+      await loadProductsFromSupabase();
+      toast.success('POS refreshed. The current basket was kept safe.', { autoClose: 3500 });
+    } catch (error) {
+      toast.warning(`POS stayed safe, but refresh could not finish: ${error.message || 'server unavailable'}`);
+    } finally {
+      setPosRefreshing(false);
     }
   };
 
@@ -2131,7 +2219,61 @@ const CashierPortal = () => {
           clientTransactionId: localSaleAttemptIdRef.current,
           soldAt,
         };
-        const savedSale = await recordLocalCashSale(localSale);
+        const localCommit = await commitLocalCashSale(localSale);
+        if (localCommit.status !== 'saved') {
+          // The sale is already durable in IndexedDB. Show a pending receipt
+          // and clear only the active basket; the sync queue owns the retry.
+          const pendingReceipt = {
+            success: true,
+            id: null,
+            localServerSale: true,
+            pendingLocalServer: true,
+            transactionId: localSale.clientTransactionId,
+            receiptNumber: `PENDING-${localSale.clientTransactionId}`,
+            amount: currentTransaction.total,
+            fee: 0,
+            finalAmount: currentTransaction.total,
+            paymentMethod: 'Cash (UGX)',
+            timestamp: soldAt,
+            taxIncluded: cashierProfile.tax_included !== false,
+            amountPaid,
+            changeGiven: Math.max(0, amountPaid - currentTransaction.total),
+            paymentStatus: 'paid',
+            balanceDue: 0,
+            receipt: {
+              items,
+              subtotal: currentTransaction.subtotal,
+              tax: currentTransaction.tax,
+              total: currentTransaction.total,
+              cashier: cashierProfile.name,
+              register: cashierProfile.register,
+              location: cashierProfile.location || 'Business LAN',
+            },
+          };
+          setPaymentResult(pendingReceipt);
+          presentReceipt(pendingReceipt, { compact: true });
+
+          const soldByProduct = new Map();
+          items.forEach((item) => {
+            const productId = String(item.id || item.product_id || '');
+            if (productId) soldByProduct.set(productId, (soldByProduct.get(productId) || 0) + Number(item.quantity || 0));
+          });
+          const updatedProducts = products.map((product) => {
+            const quantity = soldByProduct.get(String(product.id));
+            if (!quantity || product.inventoryMode !== 'stock_controlled') return product;
+            const stock = Math.max(0, Number(product.stock || 0) - quantity);
+            const reserved = Number(product.reserved_stock || 0);
+            return { ...product, stock, available_stock: Math.max(0, stock - reserved) };
+          });
+          setProducts(updatedProducts);
+          if (supabaseConfig.businessId) void saveCatalog(supabaseConfig.businessId, updatedProducts, { keepSavedAt: true });
+          localSaleAttemptIdRef.current = null;
+          clearCompletedSale();
+          setPendingSalesCount((count) => count + 1);
+          toast.success('Sale saved on this till. It will sync to the local server automatically.');
+          return;
+        }
+        const savedSale = localCommit.sale;
 
         const savedItems = Array.isArray(savedSale.items) && savedSale.items.length ? savedSale.items : items;
         const receiptItems = savedItems.map((savedItem, index) => {
@@ -2843,6 +2985,17 @@ const CashierPortal = () => {
                 title={showDualScanner ? 'Close the scanner and return to product browsing' : 'Open the scanner while keeping products visible'}
               >
                 <span>{showDualScanner ? 'Close' : 'Scan'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={refreshPosSafely}
+                disabled={posRefreshing}
+                aria-label="Refresh POS safely"
+                className="min-w-16 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white shadow-sm transition-all hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60 md:px-4 md:text-sm"
+                title="Refresh products and sync pending sales without clearing the basket"
+              >
+                <FiRefreshCw className={`mr-1 inline h-4 w-4 ${posRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>Refresh</span>
               </button>
               <button
                 type="button"

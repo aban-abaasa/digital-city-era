@@ -135,6 +135,9 @@ export async function deleteProduct(productId) {
   const { data, error } = await supabase.rpc('business_local_deactivate_product', {
     p_product_id: productId,
   });
+  if (error && /business_local_deactivate_product|schema cache/i.test(error.message || '')) {
+    throw new Error('This local server needs the one-time update bridge. Download it from the online Admin page under Store Settings → Offline server ZIPs, run it on this server, then try again.');
+  }
   return unwrap(data, error, 'Could not delete the product.');
 }
 

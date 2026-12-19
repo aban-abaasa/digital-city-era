@@ -47,6 +47,19 @@ import {
   FiServer
 } from 'react-icons/fi';
 import { useBackLayer } from '../hooks/useBackLayer';
+import {
+  getCachedAuthUserId,
+  getCachedIdentity,
+  getPosDraftKey,
+  loadPosDraft,
+  savePosDraft,
+  clearPosDraft,
+} from '../services/posOfflineCache';
+import { getLocalStaffSession } from '../services/localBusinessStaffService';
+import {
+  commitLocalCashSale,
+  syncPendingLocalCashSales,
+} from '../services/localCashSaleQueue';
 
 const POS = () => {
   const navigate = useNavigate();
@@ -85,6 +98,17 @@ const POS = () => {
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [loading, setLoading] = useState(false);
   const [amountReceived, setAmountReceived] = useState('');
+  const posDraftKey = getPosDraftKey({
+    scope: supabaseConfig.localBusinessServer ? 'local-pos' : 'cloud-pos',
+    businessId: supabaseConfig.localBusinessServer
+      ? supabaseConfig.businessId
+      : getCachedIdentity()?.supermarketId,
+    userId: supabaseConfig.localBusinessServer
+      ? getLocalStaffSession()?.user?.id
+      : (getCachedAuthUserId() || getCachedIdentity()?.userId),
+  });
+  const posDraftHydratedRef = useRef(false);
+  const [posRefreshing, setPosRefreshing] = useState(false);
   
   // UI Enhancement Features
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -128,6 +152,50 @@ const POS = () => {
   const [showOrderManagement, setShowOrderManagement] = useState(false);
   useBackLayer(showOrderManagement, () => setShowOrderManagement(false));
   useBackLayer(showSearchTab, () => setShowSearchTab(false));
+
+  // Keep the active POS cart durable across browser refreshes and temporary
+  // server outages. The cache service also writes a synchronous mirror.
+  useEffect(() => {
+    let active = true;
+    posDraftHydratedRef.current = false;
+    if (!posDraftKey) {
+      posDraftHydratedRef.current = true;
+      return undefined;
+    }
+    loadPosDraft(posDraftKey)
+      .then((snapshot) => {
+        if (!active) return;
+        const draft = snapshot?.value;
+        if (draft?.cart && Array.isArray(draft.cart) && draft.cart.length) {
+          setCart(draft.cart);
+          if (draft.customer) setCustomer(draft.customer);
+          if (typeof draft.customerPhone === 'string') setCustomerPhone(draft.customerPhone);
+          if (typeof draft.amountReceived === 'string') setAmountReceived(draft.amountReceived);
+          if (draft.paymentMethod) setPaymentMethod(draft.paymentMethod);
+          toast.info('Your unsent POS basket was restored from this device.', { autoClose: 5000 });
+        }
+      })
+      .catch((error) => console.warn('[POS draft] restore failed:', error))
+      .finally(() => {
+        if (active) posDraftHydratedRef.current = true;
+      });
+    return () => { active = false; };
+  }, [posDraftKey]);
+
+  useEffect(() => {
+    if (!posDraftHydratedRef.current || !posDraftKey) return;
+    if (!cart.length) {
+      clearPosDraft(posDraftKey).catch((error) => console.warn('[POS draft] clear failed:', error));
+      return;
+    }
+    savePosDraft(posDraftKey, {
+      cart,
+      customer,
+      customerPhone,
+      amountReceived,
+      paymentMethod,
+    }).catch((error) => console.warn('[POS draft] save failed:', error));
+  }, [posDraftKey, cart, customer, customerPhone, amountReceived, paymentMethod]);
 
   useEffect(() => {
     fetchProducts();
@@ -365,8 +433,22 @@ const POS = () => {
       console.error('❌ Failed to fetch products:', error);
       if (!silent || !supabaseConfig.localBusinessServer) {
         toast.error('Failed to load products');
-        setProducts([]);
+        if (!supabaseConfig.localBusinessServer) setProducts([]);
       }
+    }
+  };
+
+  const refreshPosSafely = async () => {
+    if (posRefreshing) return;
+    setPosRefreshing(true);
+    try {
+      if (supabaseConfig.localBusinessServer) await syncPendingLocalCashSales({ quiet: true });
+      await fetchProducts();
+      toast.success('POS refreshed. The current basket was kept safe.', { autoClose: 3500 });
+    } catch (error) {
+      toast.warning(`POS stayed safe, but refresh could not finish: ${error.message || 'server unavailable'}`);
+    } finally {
+      setPosRefreshing(false);
     }
   };
 
@@ -555,7 +637,7 @@ const POS = () => {
     }
 
     const product = (products || []).find(p => p._id === productId);
-    if (newQuantity > product.stock) {
+    if (product && newQuantity > product.stock) {
       toast.error('Not enough stock available');
       return;
     }
@@ -633,13 +715,100 @@ const POS = () => {
       return;
     }
 
-    if (paymentMethod === 'cash' && parseFloat(amountReceived) < calculateTotal()) {
+    const amountDue = supabaseConfig.localBusinessServer
+      ? calculateTaxTotals(cart, storeTaxIncluded).total
+      : calculateTotal();
+    if (paymentMethod === 'cash' && parseFloat(amountReceived) < amountDue) {
       playSound('error');
       toast.error('💰 Insufficient payment amount!');
       return;
     }
 
     setLoading(true);
+    if (supabaseConfig.localBusinessServer) {
+      try {
+        if (paymentMethod !== 'cash') throw new Error('This business server currently accepts cash sales only.');
+        const staff = getLocalStaffSession()?.user;
+        const subtotal = calculateTaxTotals(cart, storeTaxIncluded).subtotal;
+        const tax = calculateTax();
+        // The local cash RPC validates the catalog total and does not apply
+        // the cloud-only loyalty discount path.
+        const total = calculateTaxTotals(cart, storeTaxIncluded).total;
+        const amountPaid = Number(amountReceived);
+        const clientTransactionId = `POS-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const soldAt = new Date().toISOString();
+        const items = cart.map((item) => ({
+          ...item,
+          id: item.productId,
+          product_id: item.productId,
+          selling_price: Number(item.price),
+          tax_included: item.tax_included ?? storeTaxIncluded,
+        }));
+        const localSale = {
+          items,
+          subtotal,
+          tax,
+          taxIncluded: storeTaxIncluded,
+          total,
+          paymentMethod: { id: 'cash_ugx', name: 'Cash (UGX)' },
+          paymentReference: clientTransactionId,
+          amountPaid,
+          changeGiven: Math.max(0, amountPaid - total),
+          customer: customer || { name: 'Walk-in Customer' },
+          cashier: { name: staff?.name || staff?.full_name || 'Local Cashier' },
+          register: 'Local Till',
+          location: 'Business LAN',
+          clientTransactionId,
+          soldAt,
+        };
+        const commit = await commitLocalCashSale(localSale);
+        const pending = commit.status !== 'saved';
+        const saved = pending ? null : commit.sale;
+        const saleWithDetails = {
+          ...(saved || {}),
+          ...localSale,
+          items: cart,
+          receiptNumber: saved?.receiptNumber || `PENDING-${clientTransactionId}`,
+          transactionId: saved?.transactionId || clientTransactionId,
+          change: saved?.changeGiven ?? localSale.changeGiven,
+          pendingLocalServer: pending,
+          receipt: {
+            items: cart,
+            subtotal: Number(saved?.subtotal) || subtotal,
+            tax: Number(saved?.tax) || tax,
+            total: Number(saved?.total) || total,
+            cashier: saved?.cashier || localSale.cashier.name,
+            register: saved?.register || localSale.register,
+            location: localSale.location,
+          },
+        };
+        setLastSale(saleWithDetails);
+        setTodaysSales((value) => value + total);
+        setShowReceipt(true);
+        setProducts((current) => current.map((product) => {
+          const sold = items
+            .filter((item) => String(item.product_id) === String(product.id))
+            .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+          return sold ? { ...product, stock: Math.max(0, Number(product.stock || 0) - sold) } : product;
+        }));
+        clearCart();
+        if (pending) {
+          toast.success('Sale saved on this till. It will sync to the local server automatically.');
+        } else {
+          toast.success(`Sale completed successfully. Receipt: ${saved.receiptNumber}`);
+        }
+      } catch (error) {
+        // If IndexedDB itself fails, retain the basket so the cashier can try
+        // again; never claim that cash was safely recorded without a durable
+        // local copy.
+        playSound('error');
+        toast.error(`Sale kept in the basket: ${error.message || 'local storage is unavailable'}`);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     try {
       const saleData = {
         items: (cart || []).map(item => ({
@@ -834,6 +1003,17 @@ const POS = () => {
               title="View Last Receipt"
             >
               <FiFileText className="h-6 w-6" />
+            </button>
+
+            <button
+              type="button"
+              onClick={refreshPosSafely}
+              disabled={posRefreshing}
+              className="rounded-xl bg-emerald-100 px-4 py-3 text-emerald-800 transition-all hover:bg-emerald-200 disabled:cursor-wait disabled:opacity-60"
+              aria-label="Refresh POS safely"
+              title="Refresh products and sync pending sales without clearing the basket"
+            >
+              <FiRefreshCw className={`h-6 w-6 ${posRefreshing ? 'animate-spin' : ''}`} />
             </button>
 
             {/* Settings */}

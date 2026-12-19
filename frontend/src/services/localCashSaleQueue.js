@@ -102,6 +102,26 @@ async function removeRecord(localId) {
   await runStoreRequest('readwrite', (store) => store.delete(localId));
 }
 
+// Queue first, then try the local RPC. A sale is never dependent on the
+// browser being connected at the exact moment the cashier presses Complete.
+// The server RPC remains idempotent through clientTransactionId, so a request
+// that reached the server just before a disconnect is safe to replay.
+export async function commitLocalCashSale(sale) {
+  const record = await queueLocalCashSale(sale);
+  try {
+    const saved = await recordLocalCashSale(sale);
+    await removeRecord(record.localId);
+    return { status: 'saved', sale: saved };
+  } catch (error) {
+    await updateRecord({
+      ...record,
+      attemptCount: (record.attemptCount || 0) + 1,
+      errorReason: error?.message || 'Local server did not accept the sale yet.',
+    });
+    return { status: 'queued', record, error };
+  }
+}
+
 export async function syncPendingLocalCashSales({ quiet = false } = {}) {
   if (syncing) return;
   syncing = true;

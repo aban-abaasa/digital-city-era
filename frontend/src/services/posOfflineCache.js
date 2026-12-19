@@ -25,6 +25,18 @@ let dbPromise = null;
 const PORTAL_MEMORY_TTL_MS = 30 * 1000;
 const portalSnapshotMemory = new Map();
 const portalSnapshotReads = new Map();
+const POS_DRAFT_PREFIX = 'pos-draft:';
+const POS_DRAFT_SYNC_PREFIX = 'pos-draft-sync:';
+const posDraftOperations = new Map();
+
+function enqueuePosDraftOperation(key, operation) {
+  const previous = posDraftOperations.get(key) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(operation);
+  posDraftOperations.set(key, next);
+  return next.finally(() => {
+    if (posDraftOperations.get(key) === next) posDraftOperations.delete(key);
+  });
+}
 
 function openDB() {
   if (dbPromise) return dbPromise;
@@ -74,7 +86,7 @@ async function kvSet(key, value) {
 // ("TypeError: Failed to fetch"), not always as thrown errors, so this takes
 // either. A queued sale is only ever retried for these — a genuine rejection
 // would fail identically on every retry.
-const NETWORK_FAILURE_RE = /failed to fetch|networkerror|network request failed|network error|load failed|fetch failed|timeout|timed out|err_internet|err_network|econn|enotfound|bad gateway|service unavailable|gateway time-?out|\b(502|503|504|522|523|524)\b/i;
+const NETWORK_FAILURE_RE = /failed to fetch|networkerror|network request failed|network error|load failed|fetch failed|failed to connect|could not connect|cannot connect|connection (?:refused|reset|closed)|server unreachable|supabase.*(?:unavailable|offline|connect)|timeout|timed out|err_internet|err_network|econn|enotfound|bad gateway|service unavailable|gateway time-?out|\b(502|503|504|522|523|524)\b/i;
 export function isNetworkFailure(errOrMessage) {
   if (!errOrMessage) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
@@ -150,6 +162,62 @@ export function clearPortalSnapshotMemory(portal, userId, section) {
     return;
   }
   portalSnapshotMemory.clear();
+}
+
+// The active basket is a draft, not disposable React state. IndexedDB is the
+// durable copy; localStorage is a synchronous last-second mirror so a browser
+// refresh immediately after a scan still has something to restore.
+export function getPosDraftKey({ businessId, userId, scope = 'pos' } = {}) {
+  if (!businessId || !userId) return null;
+  return `${scope}:${businessId}:${userId}`;
+}
+
+function readSynchronousPosDraft(key) {
+  try {
+    const raw = localStorage.getItem(`${POS_DRAFT_SYNC_PREFIX}${key}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSynchronousPosDraft(key, value) {
+  try {
+    localStorage.setItem(`${POS_DRAFT_SYNC_PREFIX}${key}`, JSON.stringify({ value, savedAt: Date.now() }));
+  } catch { /* IndexedDB remains the durable fallback. */ }
+}
+
+export async function savePosDraft(key, value) {
+  if (!key || !value) return;
+  writeSynchronousPosDraft(key, value);
+  await requestPersistentStorage();
+  await enqueuePosDraftOperation(key, () => kvSet(`${POS_DRAFT_PREFIX}${key}`, { value, savedAt: Date.now() }));
+}
+
+export async function loadPosDraft(key) {
+  if (!key) return null;
+  const synchronous = readSynchronousPosDraft(key);
+  if (synchronous?.value) return synchronous;
+  return kvGet(`${POS_DRAFT_PREFIX}${key}`);
+}
+
+export async function clearPosDraft(key) {
+  if (!key) return;
+  try { localStorage.removeItem(`${POS_DRAFT_SYNC_PREFIX}${key}`); } catch { /* storage unavailable */ }
+  await enqueuePosDraftOperation(key, async () => {
+    try {
+      const db = await openDB();
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE, 'readwrite');
+        const request = transaction.objectStore(STORE).delete(`${POS_DRAFT_PREFIX}${key}`);
+        request.onerror = () => reject(request.error);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error || request.error);
+      });
+    } catch (err) {
+      console.warn('[POS offline cache] draft clear failed:', err);
+    }
+  });
 }
 
 // ---- Cashier profile ----
