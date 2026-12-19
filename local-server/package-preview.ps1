@@ -58,7 +58,9 @@ $migrationFiles = @(
   'ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql',
   'ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql',
   # Owner-triggered, app-only updates with local rollback protection
-  'ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql'
+  'ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql',
+  # Target one responding node and make the owner monitor its real result
+  'ADD_BUSINESS_LOCAL_SERVER_UPDATE_TARGETING.sql'
 )
 foreach ($migrationFile in $migrationFiles) {
   $migrationPath = Join-Path $projectRoot "backend\database\migrations\$migrationFile"

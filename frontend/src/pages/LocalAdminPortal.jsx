@@ -66,7 +66,7 @@ export default function LocalAdminPortal() {
           <h1>Business dashboard</h1>
           <p className="bls-lead">This dashboard reads the local server. It stays open and usable when the internet or cloud Supabase is unavailable.</p>
           <div className="bls-stats">
-            <span><FiServer style={{ verticalAlign: '-2px' }} /> {window.location.host}</span>
+            <span title={supabaseConfig.nodeId || undefined}><FiServer style={{ verticalAlign: '-2px' }} /> {window.location.host} · ID ···{supabaseConfig.nodeId?.slice(-8) || 'unavailable'}</span>
             <span>{inventory.length} products</span>
             <span>{sales.filter((sale) => new Date(sale.created_at) >= today).length} cash sales today</span>
           </div>

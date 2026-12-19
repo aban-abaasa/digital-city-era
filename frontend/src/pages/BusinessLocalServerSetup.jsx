@@ -256,6 +256,7 @@ const BusinessLocalServerSetup = () => {
               </div>
             </div>
             <div className="bls-body">
+              <p className="bls-sub">Server identity: <code>{supabaseConfig.nodeId || 'not available on this installation'}</code>. Match this ID with the server selected in the owner’s cloud update screen.</p>
               <p>{localSupplierServer
                 ? 'This local server keeps a read-only snapshot of your supplier company’s approved store stock and sales view. The sync agent refreshes it when internet returns; each store’s sharing settings still apply. Other supplier workflows remain online-only.'
                 : supabaseConfig.supplierCompanyId

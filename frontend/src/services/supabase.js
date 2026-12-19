@@ -37,6 +37,7 @@ export const supabaseConfig = Object.freeze({
   supabaseAnonKey,
   localBusinessServer: runtimeConfig.localBusinessServer === true,
   localServerEdition: runtimeConfig.localServerEdition === 'lite' ? 'lite' : 'full',
+  nodeId: runtimeConfig.nodeId || null,
   businessType: runtimeConfig.businessType || null,
   businessId: runtimeConfig.businessId || null,
   supplierCompanyId: runtimeConfig.supplierCompanyId || null,

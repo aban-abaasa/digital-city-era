@@ -56,6 +56,56 @@
 
 .local-server-update-copy small.is-success { color: #137a46; }
 .local-server-update-copy small.is-error { color: #b42318; }
+.local-server-update-copy small.is-progress { color: #7a5b00; }
+
+.local-server-update-target {
+  flex: 1 1 280px;
+  min-width: 250px;
+}
+
+.local-server-update-target-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: #1d2452;
+  font-size: 12px;
+}
+
+.local-server-update-target-heading span {
+  margin-left: auto;
+  color: #68708b;
+  font-size: 11px;
+}
+
+.local-server-update-node-list {
+  display: grid;
+  gap: 6px;
+  max-height: 128px;
+  overflow: auto;
+}
+
+.local-server-update-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(52, 39, 167, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+}
+
+.local-server-update-node.is-selected { border-color: #3427a7; box-shadow: 0 0 0 2px rgba(52, 39, 167, 0.1); }
+.local-server-update-node.is-offline { opacity: 0.62; }
+.local-server-update-node input { margin-top: 3px; accent-color: #3427a7; }
+.local-server-update-node b,
+.local-server-update-node small { display: block; }
+.local-server-update-node b { color: #1d2452; font-size: 12px; }
+.local-server-update-node small { margin-top: 2px; color: #68708b; font-size: 11px; }
+.local-server-update-node small.is-online { color: #137a46; }
+.local-server-update-node small.is-offline-text { color: #b42318; }
+.local-server-update-no-nodes { margin: 0; color: #b42318; font-size: 12px; }
 
 .local-server-update-actions {
   display: flex;

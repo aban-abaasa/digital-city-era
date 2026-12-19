@@ -407,6 +407,7 @@ async function main() {
     supabaseAnonKey: localAnonKey,
     localBusinessServer: true,
     localServerEdition: edition,
+    nodeId: getEnvValue(localSyncEnv, 'BUSINESS_SYNC_NODE_ID'),
     businessType,
     businessId,
     supplierCompanyId: getEnvValue(localSyncEnv, 'BUSINESS_SYNC_SUPPLIER_BUSINESS_ID')

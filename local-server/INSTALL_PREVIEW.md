@@ -64,7 +64,8 @@ sales require the cloud app.
   `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` in that order. For supplier support,
   apply `ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql`, then
   `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`, then
-  `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql`. If the setup page says it
+  `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql` and
+  `ADD_BUSINESS_LOCAL_SERVER_UPDATE_TARGETING.sql`. If the setup page says it
   is waiting for platform setup, contact support; do not run these files.
 - The shared cloud project already has the Digital City Era `public.products`
   and `public.inventory` tables. These setup migrations add the sync layer,
@@ -198,14 +199,19 @@ another store is never suggested or loaded by the local server.
 
 ## Safe local-server updates
 
-After the platform administrator applies `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql`,
-the online Admin page shows **Safe local-server updates** beside the offline
-server downloads. The owner clicks **Update local servers** once. Each paired
-server polls the cloud queue when it has internet, downloads only an HTTPS
-release manifest, checks the manifest and every app file with SHA-256, stages
-the files, and atomically swaps only `local-server/web/app`. The server keeps
-the previous app in `local-server/web/.backups` and automatically restores it
-if promotion fails.
+After the platform administrator applies `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql`
+and `ADD_BUSINESS_LOCAL_SERVER_UPDATE_TARGETING.sql`, the online Admin page
+shows **Safe local-server updates** beside the offline server downloads. The
+owner must select a named server that is responding, confirm that exact server,
+and then watch its live status. The page polls the selected node every two
+seconds and reports downloading, installing, successful completion, or the
+actual failure. A queued request is never shown as success. Only the selected
+node is targeted; another paired machine is not changed. The selected node
+polls the cloud queue when it has internet, downloads only an HTTPS release
+manifest, checks the manifest and every app file with SHA-256, stages the files,
+and atomically swaps only `local-server/web/app`. The server keeps the previous
+app in `local-server/web/.backups` and automatically restores it if promotion
+fails.
 
 This update path never runs SQL, recreates Docker containers, changes `.env` or
 `.env.local-sync`, or touches PostgreSQL, Storage, receipts, staff accounts,

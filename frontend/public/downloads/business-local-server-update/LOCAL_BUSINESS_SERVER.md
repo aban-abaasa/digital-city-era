@@ -80,7 +80,8 @@ Storage configuration before promising file uploads. See the official
   `ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql` to the cloud project. Supplier
   support also needs `ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql` followed by
   `ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql`, then
-  `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql`. The customer setup
+  `ADD_BUSINESS_LOCAL_SERVER_UPDATES.sql` and
+  `ADD_BUSINESS_LOCAL_SERVER_UPDATE_TARGETING.sql`. The customer setup
   page checks readiness and directs customers to support if platform setup is
   missing. The shared cloud project must already
   have the Digital City Era `public.products` and `public.inventory` tables;

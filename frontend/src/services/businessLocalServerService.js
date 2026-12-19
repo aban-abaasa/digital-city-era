@@ -54,9 +54,10 @@ export const businessLocalServerService = {
     return requireSuccess(data, error);
   },
 
-  async requestServerUpdate({ businessType, businessId, releaseVersion, manifestUrl, manifestSha256 }) {
+  async requestServerUpdate({ businessType, businessId, nodeId, releaseVersion, manifestUrl, manifestSha256 }) {
     const { data, error } = await supabase.rpc('request_business_local_server_update', {
       ...businessArgs({ businessType, businessId }),
+      p_node_id: nodeId,
       p_release_version: releaseVersion,
       p_manifest_url: manifestUrl,
       p_manifest_sha256: manifestSha256,
