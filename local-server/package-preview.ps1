@@ -19,6 +19,30 @@ $distMigrationsDirectory = Join-Path $frontendDist 'local-server-migrations'
 $releaseFile = Join-Path $localServerRoot 'release.json'
 $updatePublicDirectory = Join-Path $projectRoot 'frontend\public\downloads\business-local-server-update'
 $updateManifestFile = Join-Path $projectRoot 'frontend\public\downloads\business-local-server-update-manifest.json'
+$canonicalTextExtensions = @(
+  '.css', '.html', '.js', '.json', '.md', '.map', '.sql', '.svg', '.txt', '.webmanifest', '.xml'
+)
+
+function Get-CanonicalUpdateBytes([string]$filePath) {
+  $bytes = [System.IO.File]::ReadAllBytes($filePath)
+  $extension = [System.IO.Path]::GetExtension($filePath).ToLowerInvariant()
+  if ($canonicalTextExtensions -notcontains $extension) {
+    return $bytes
+  }
+
+  # Git/Vercel deploys text files with LF line endings. Keep the checksum and
+  # the downloaded bytes identical across Windows and Linux packaging hosts.
+  $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+  $text = $text.Replace("`r`n", "`n").Replace("`r", "`n")
+  return [System.Text.Encoding]::UTF8.GetBytes($text)
+}
+
+function Copy-CanonicalUpdateFile([string]$sourcePath, [string]$destinationPath) {
+  $bytes = Get-CanonicalUpdateBytes $sourcePath
+  New-Item -ItemType Directory -Path (Split-Path -Parent $destinationPath) -Force | Out-Null
+  [System.IO.File]::WriteAllBytes($destinationPath, $bytes)
+  return $bytes
+}
 
 if (-not (Test-Path -LiteralPath (Join-Path $frontendDist 'index.html'))) {
   throw 'Build the frontend first (npm run build in frontend); the installer bundle includes its offline-capable app shell.'
@@ -113,10 +137,9 @@ try {
   foreach ($updateFile in $updateFiles) {
     $relativePath = $updateFile.FullName.Substring($frontendDistFull.Length).TrimStart('\').Replace('\', '/')
     $destination = Join-Path $updatePublicDirectory $relativePath
-    New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-    Copy-Item -LiteralPath $updateFile.FullName -Destination $destination -Force
+    $canonicalBytes = Copy-CanonicalUpdateFile $updateFile.FullName $destination
     $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
-    $manifestFiles += [ordered]@{ path = $relativePath; size = [int64]$updateFile.Length; sha256 = $hash }
+    $manifestFiles += [ordered]@{ path = $relativePath; size = [int64]$canonicalBytes.Length; sha256 = $hash }
   }
   $manifest = [ordered]@{
     product = 'digital-city-era-local-server'
@@ -145,8 +168,7 @@ try {
   foreach ($updateFile in $updateFiles) {
     $relativePath = $updateFile.FullName.Substring($frontendDistFull.Length).TrimStart('\').Replace('\', '/')
     $destination = Join-Path (Join-Path $stagedUpdater 'web\app') $relativePath
-    New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-    Copy-Item -LiteralPath $updateFile.FullName -Destination $destination -Force
+    Copy-CanonicalUpdateFile $updateFile.FullName $destination | Out-Null
   }
   $updaterArchive = Join-Path $downloadsDirectory 'business-local-server-updater.zip'
   Compress-Archive -Path $stagedUpdater -DestinationPath $updaterArchive -CompressionLevel Optimal -Force
