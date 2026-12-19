@@ -36,14 +36,30 @@ const unwrap = (data, error, fallback) => {
 };
 
 export async function listInventory() {
-  const { data, error } = await supabase
-    .from('business_local_catalog')
-    .select('product_id,name,sku,barcode,selling_price,tax_rate,current_stock,minimum_stock,reorder_point,inventory_mode,stock_updated_at')
-    .eq('is_active', true)
-    .order('name', { ascending: true })
-    .limit(5000);
-  if (error) throw new Error(error.message || 'Could not load the product list.');
-  return data || [];
+  // PostgREST applies a server-side maximum row count even when the client
+  // asks for a large limit. Loading one page here made the inventory search
+  // appear to stop alphabetically (for example, products near Z were absent).
+  // Fetch stable, small pages so the local admin can search the complete
+  // catalog without depending on the cloud server's row-limit setting.
+  const pageSize = 200;
+  const rows = [];
+
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from('business_local_catalog')
+      .select('product_id,name,sku,barcode,selling_price,tax_rate,current_stock,minimum_stock,reorder_point,inventory_mode,stock_updated_at')
+      .eq('is_active', true)
+      .order('name', { ascending: true })
+      .order('product_id', { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(error.message || 'Could not load the product list.');
+
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  return rows;
 }
 
 // { [productId]: { delta, changes } } for changes the cloud has not confirmed yet

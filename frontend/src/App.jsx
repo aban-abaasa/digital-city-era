@@ -96,7 +96,10 @@ import { getLocalStaffSession } from '@/services/localBusinessStaffService';
 // Styles
 import 'react-toastify/dist/ReactToastify.css';
 
-const LITE_LOCAL_ROUTES = new Set([
+// A business-local server must never enter the cloud-only dashboards or
+// legacy portal routes. Full mode adds local team chat, but it does not make
+// cloud reports, wallet pages, purchasing, or the cloud Admin Portal local.
+const LOCAL_SERVER_ROUTES = new Set([
   '/',
   '/local-staff-login',
   '/local-home',
@@ -129,8 +132,7 @@ const LocalBusinessRouteGate = ({ children }) => {
     const session = getLocalStaffSession();
     return <Navigate to={session?.user ? '/local-home' : '/local-staff-login'} replace />;
   }
-  if (supabaseConfig.localServerEdition !== 'lite') return children;
-  if (LITE_LOCAL_ROUTES.has(pathname)) return children;
+  if (LOCAL_SERVER_ROUTES.has(pathname)) return children;
 
   const session = getLocalStaffSession();
   return <Navigate to={session?.user ? '/local-home' : '/local-staff-login'} replace />;
