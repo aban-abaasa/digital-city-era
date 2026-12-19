@@ -104,6 +104,13 @@ export async function updateProduct({ productId, name, sellingPrice, sku, barcod
   return unwrap(data, error, 'Could not update the product.');
 }
 
+export async function deleteProduct(productId) {
+  const { data, error } = await supabase.rpc('business_local_deactivate_product', {
+    p_product_id: productId,
+  });
+  return unwrap(data, error, 'Could not delete the product.');
+}
+
 export async function adjustStock({ productId, mode, quantity, reason, note }) {
   const { data, error } = await supabase.rpc('business_local_adjust_stock', {
     p_product_id: productId,

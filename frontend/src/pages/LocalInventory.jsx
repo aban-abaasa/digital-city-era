@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { FiArrowLeft, FiCheck, FiClock, FiEdit2, FiPackage, FiPlus, FiRefreshCw, FiSearch, FiX } from 'react-icons/fi';
+import { FiArrowLeft, FiCheck, FiClock, FiEdit2, FiPackage, FiPlus, FiRefreshCw, FiSearch, FiTrash2, FiX } from 'react-icons/fi';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, supabaseConfig } from '../services/supabase';
-import { REASON_LABELS, STOCK_REASONS, addProduct, adjustStock, getPendingStock, getStockHistory, listInventory, updateProduct } from '../services/localInventoryService';
+import { REASON_LABELS, STOCK_REASONS, addProduct, adjustStock, deleteProduct, getPendingStock, getStockHistory, listInventory, updateProduct } from '../services/localInventoryService';
 import './BusinessLocalServerSetup.css';
 
 const MODES = [
@@ -536,6 +536,20 @@ const LocalInventory = () => {
       : `${changes.name} updated on this server. Waiting to sync with the cloud.`);
   };
 
+  const onProductDeleted = async (item) => {
+    if (!window.confirm(`Delete “${item.name}” from this local catalog? Sales and stock history will be kept.`)) return;
+    setError('');
+    try {
+      await deleteProduct(item.product_id);
+      setItems((current) => current.filter((row) => row.product_id !== item.product_id));
+      setNotice(business === 'business_profile'
+        ? `${item.name} was deleted from this server.`
+        : `${item.name} was deleted locally and queued to sync to the cloud.`);
+    } catch (requestError) {
+      setError(requestError.message || 'Could not delete the product.');
+    }
+  };
+
   const business = supabaseConfig.businessType;
 
   return (
@@ -619,6 +633,7 @@ const LocalInventory = () => {
                           <button type="button" className="bls-btn is-small" onClick={() => setSelected(item)}>Change stock</button>
                         )}
                         <button type="button" className="bls-btn is-ghost is-small" onClick={() => setEditing(item)} aria-label={`Edit ${item.name}`}><FiEdit2 /> Edit</button>
+                        <button type="button" className="bls-btn is-bad is-small" onClick={() => onProductDeleted(item)} aria-label={`Delete ${item.name}`}><FiTrash2 /> Delete</button>
                       </div>
                     </li>
                   );

@@ -90,26 +90,13 @@ const LocalBusinessStaffPage = lazy(() => import('@/pages/LocalBusinessStaffPage
 const LocalHome = lazy(() => import('@/pages/LocalHome'));
 const LocalInventory = lazy(() => import('@/pages/LocalInventory'));
 const LocalSupplierInventory = lazy(() => import('@/pages/LocalSupplierInventory'));
+const LocalAdminPortal = lazy(() => import('@/pages/LocalAdminPortal'));
+const LocalReports = lazy(() => import('@/pages/LocalReports'));
 import { supabaseConfig } from '@/services/supabase';
 import { getLocalStaffSession } from '@/services/localBusinessStaffService';
 
 // Styles
 import 'react-toastify/dist/ReactToastify.css';
-
-// A business-local server must never enter the cloud-only dashboards or
-// legacy portal routes. Full mode adds local team chat, but it does not make
-// cloud reports, wallet pages, purchasing, or the cloud Admin Portal local.
-const LOCAL_SERVER_ROUTES = new Set([
-  '/',
-  '/local-staff-login',
-  '/local-home',
-  '/local-inventory',
-  '/local-staff',
-  '/business-local-server',
-  '/supplier-local-inventory',
-  '/cashier-portal',
-  '/cashier',
-]);
 
 const LocalBusinessRouteGate = ({ children }) => {
   const location = useLocation();
@@ -132,10 +119,10 @@ const LocalBusinessRouteGate = ({ children }) => {
     const session = getLocalStaffSession();
     return <Navigate to={session?.user ? '/local-home' : '/local-staff-login'} replace />;
   }
-  if (LOCAL_SERVER_ROUTES.has(pathname)) return children;
-
-  const session = getLocalStaffSession();
-  return <Navigate to={session?.user ? '/local-home' : '/local-staff-login'} replace />;
+  // Local Admin and Reports pages have local implementations below. Keep all
+  // routes reachable so internet or cloud-Supabase failures never hide the
+  // local workspace.
+  return children;
 };
 
 // ============================================================
@@ -365,25 +352,25 @@ function App() {
               <Route 
                 path="/admin-portal" 
                 element={
-                  <AdminProtectedRoute>
-                    <AdminPortal />
-                  </AdminProtectedRoute>
+                  supabaseConfig.localBusinessServer
+                    ? <LocalAdminPortal />
+                    : <AdminProtectedRoute><AdminPortal /></AdminProtectedRoute>
                 } 
               />
               <Route 
                 path="/system-admin" 
                 element={
-                  <AdminProtectedRoute>
-                    <AdminPortal />
-                  </AdminProtectedRoute>
+                  supabaseConfig.localBusinessServer
+                    ? <LocalAdminPortal />
+                    : <AdminProtectedRoute><AdminPortal /></AdminProtectedRoute>
                 } 
               />
               <Route 
                 path="/admin-dashboard" 
                 element={
-                  <AdminProtectedRoute>
-                    <AdminPortal />
-                  </AdminProtectedRoute>
+                  supabaseConfig.localBusinessServer
+                    ? <LocalAdminPortal />
+                    : <AdminProtectedRoute><AdminPortal /></AdminProtectedRoute>
                 } 
               />
               {/* Legacy standalone admin profile page retired — everyone uses the single unified profile now */}
@@ -414,12 +401,12 @@ function App() {
 
               {/* Operational features - accessible to all */}
               <Route path="/pos" element={<POS />} />
-              <Route path="/products" element={<Products />} />
-              <Route path="/sales" element={<Sales />} />
+              <Route path="/products" element={supabaseConfig.localBusinessServer ? <LocalInventory /> : <Products />} />
+              <Route path="/sales" element={supabaseConfig.localBusinessServer ? <LocalReports /> : <Sales />} />
               <Route path="/customers" element={<Customers />} />
               <Route path="/suppliers" element={<Suppliers />} />
-              <Route path="/inventory" element={<Inventory />} />
-              <Route path="/reports" element={<Reports />} />
+              <Route path="/inventory" element={supabaseConfig.localBusinessServer ? <LocalInventory /> : <Inventory />} />
+              <Route path="/reports" element={supabaseConfig.localBusinessServer ? <LocalReports /> : <Reports />} />
               
               {/* Customer services - directly accessible */}
               <Route path="/customer-payment" element={<CustomerPayment />} />

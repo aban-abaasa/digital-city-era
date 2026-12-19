@@ -52,6 +52,8 @@ $migrationFiles = @(
   'ADD_RECEIPT_QR_AND_OFFLINE_STORE_PAGE.sql',
   # Product detail edits made by local Admins sync back to the paired store
   'ADD_BUSINESS_LOCAL_PRODUCT_EDITING.sql',
+  # Local Admin soft-deletes products without destroying sale history
+  'ADD_BUSINESS_LOCAL_PRODUCT_DELETION.sql',
   # Supplier-company pairing and read-only store-inventory snapshots
   'ADD_SUPPLIER_STORE_INVENTORY_VISIBILITY.sql',
   'ADD_BUSINESS_LOCAL_SUPPLIER_ADMIN_SUPPORT.sql',
