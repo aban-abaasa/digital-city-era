@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/public/downloads/business-local-server-update/assets/PaymentMethods-CbJ-4eBU.js
 import{s as F,r as d,y as L,j as e}from"./index-B8uol_-6.js";import{w as U,a3 as ie,Z as W,ad as Q,Y as A,_ as R,a2 as z,H as Z,O as ce,aw as X,S as O,M as J,B as ee,ax as oe,Q as de,X as V,a0 as me,$ as xe,ay as ue,az as he,aA as ge,a9 as pe,D as be,u as ye,e as fe,d as Y,x as je,y as ve,a as Ne,a8 as we,ai as Se,I as ke}from"./index-CaP9zNjv.js";import{u as se}from"./useBackLayer-C3uO9aTL.js";class I{static async getSupplierPaymentHistory(n,t=null){try{let o=F.from("payments").select(`
+========
+import{s as F,r as d,y as L,j as e}from"./index-IdciPet0.js";import{w as U,a3 as ie,Z as W,ad as Q,Y as A,_ as R,a2 as z,H as Z,O as ce,aw as X,S as O,M as J,B as ee,ax as oe,Q as de,X as V,a0 as me,$ as xe,ay as ue,az as he,aA as ge,a9 as pe,D as be,u as ye,e as fe,d as Y,x as je,y as ve,a as Ne,a8 as we,ai as Se,I as ke}from"./index-BIxsg1ot.js";import{u as se}from"./useBackLayer-i0PWrnmL.js";class I{static async getSupplierPaymentHistory(n,t=null){try{let o=F.from("payments").select(`
+>>>>>>>> origin/main:frontend/public/downloads/business-local-server-update/assets/PaymentMethods-DmMu_H-M.js
           id,
           amount,
           currency,

@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/public/downloads/business-local-server-update/assets/navigation-Bnfd8jEK.js
 import{c as o}from"./createLucideIcon-CPLoCJQ2.js";/**
+========
+import{c as o}from"./createLucideIcon-C8GUdYfe.js";/**
+>>>>>>>> origin/main:frontend/public/downloads/business-local-server-update/assets/navigation-DpeBYBqs.js
  * @license lucide-react v1.21.0 - ISC
  *
  * This source code is licensed under the ISC license.

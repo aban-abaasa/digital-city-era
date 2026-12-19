@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/public/downloads/business-local-server-update/assets/circle-check-big-CHDtyMb6.js
 import{c}from"./createLucideIcon-CPLoCJQ2.js";/**
+========
+import{c}from"./createLucideIcon-C8GUdYfe.js";/**
+>>>>>>>> origin/main:frontend/public/downloads/business-local-server-update/assets/circle-check-big-BdIJLUQx.js
  * @license lucide-react v1.21.0 - ISC
  *
  * This source code is licensed under the ISC license.

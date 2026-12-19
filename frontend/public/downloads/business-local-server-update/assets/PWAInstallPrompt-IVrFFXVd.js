@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/public/downloads/business-local-server-update/assets/PWAInstallPrompt-IVrFFXVd.js
 import{r as n,j as e}from"./index-B8uol_-6.js";import{c as f}from"./createLucideIcon-CPLoCJQ2.js";import{X as g}from"./x-fyKrhxNS.js";/**
+========
+import{r as n,j as e}from"./index-IdciPet0.js";import{c as f}from"./createLucideIcon-C8GUdYfe.js";import{X as g}from"./x-CJyBHJuP.js";/**
+>>>>>>>> origin/main:frontend/public/downloads/business-local-server-update/assets/PWAInstallPrompt-wTtXrMND.js
  * @license lucide-react v1.21.0 - ISC
  *
  * This source code is licensed under the ISC license.
