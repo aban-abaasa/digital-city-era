@@ -473,6 +473,8 @@ class ReceiptService {
   async generatePDFReceipt(saleData) {
     const receipt = this.generateReceiptData(saleData);
     const companyInfo = await this.getCompanyInfo(saleData.companyInfo);
+    const storeName = String(companyInfo.name || saleData.companyInfo?.name || FALLBACK_COMPANY_INFO.name).trim();
+    const includeQr = receipt.includeQr || saleData.sharedFile === true;
     const isInvoice = receipt.paymentStatus !== 'paid';
     const docLabel = receipt.documentLabel
       ? `${receipt.documentLabel} ${isInvoice ? 'Invoice' : 'Receipt'}`
@@ -487,12 +489,13 @@ class ReceiptService {
     let yPos = 5;
     const pageWidth = 80;
     const margin = 5;
+    const mastheadHeight = 44;
     // Classic indigo stationery with a warm gold rule. The page remains
     // thermal-width, while colour PDFs retain a polished keepsake feel.
     doc.setFillColor(49, 46, 129);
-    doc.rect(0, 0, pageWidth, 28, 'F');
+    doc.rect(0, 0, pageWidth, mastheadHeight, 'F');
     doc.setFillColor(196, 160, 82);
-    doc.rect(0, 28, pageWidth, 1.2, 'F');
+    doc.rect(0, mastheadHeight, pageWidth, 1.2, 'F');
     // Logo, if the store has uploaded one (stored as a base64 data URL)
     const logoFormatMatch = companyInfo.logoUrl?.match(/^data:image\/(png|jpe?g|webp);base64,/i);
     if (logoFormatMatch) {
@@ -508,7 +511,7 @@ class ReceiptService {
     // Header
     doc.setFontSize(11);
     doc.setTextColor(255, 253, 248);
-    doc.text(companyInfo.name, pageWidth/2, yPos, { align: 'center' });
+    doc.text(storeName, pageWidth/2, yPos, { align: 'center' });
     yPos += 4;
     doc.setFontSize(7);
     doc.setTextColor(237, 233, 216);
@@ -519,10 +522,17 @@ class ReceiptService {
       yPos += 3;
     }
     if (companyInfo.phone) {
-      doc.text(companyInfo.phone, pageWidth/2, yPos, { align: 'center' });
+      doc.setFontSize(6.5);
+      doc.text('Tel: ' + companyInfo.phone, pageWidth/2, yPos, { align: 'center' });
       yPos += 3;
     }
-    yPos = Math.max(yPos + 2, 32);
+    if (companyInfo.email) {
+      doc.setFontSize(6.5);
+      const emailLines = doc.splitTextToSize('Email: ' + companyInfo.email, pageWidth - margin * 2);
+      doc.text(emailLines, pageWidth/2, yPos, { align: 'center' });
+      yPos += Math.max(3, emailLines.length * 3);
+    }
+    yPos = Math.max(yPos + 2, mastheadHeight + 2);
     // Draw a soft gold divider below the store masthead.
     doc.setDrawColor(196, 160, 82);
     doc.setLineWidth(0.55);
@@ -649,7 +659,7 @@ class ReceiptService {
     // The optional QR always opens the store's public page. Offline sales
     // use the URL captured when their local server was paired.
     try {
-      if (receipt.includeQr) {
+      if (includeQr) {
       yPos += 2;
       doc.setFillColor(250, 248, 241);
       const websiteQr = await QRCode.toDataURL(receipt.websiteUrl || window.location.origin, { margin: 1, width: 200 });

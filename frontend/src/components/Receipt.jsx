@@ -6,7 +6,7 @@
 // front and centre on a phone.
 // ===================================================
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { FiPrinter, FiMail, FiDownload, FiX, FiMessageSquare, FiShare2, FiCopy, FiChevronDown, FiImage, FiFileText } from 'react-icons/fi';
 import { QRCodeCanvas } from 'qrcode.react';
 import { toast } from 'react-toastify';
@@ -46,6 +46,7 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
   // Use branding or fallback to defaults
   const branding = supermarketBranding || loadedBranding;
   const storeName = branding?.name || 'Your Supermarket';
+  const storeNameOverride = branding?.name && branding.name !== 'Your Supermarket' ? branding.name : null;
   const storeLocation = receiptData?.receipt?.location || '';
   const storeType = branding?.typeLabel || 'Store';
   const storeAddress = receiptData?.receipt?.address || branding?.address;
@@ -60,19 +61,18 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
   const docLabel = isInvoice ? 'Invoice' : 'Receipt';
   const receiptQrValue = branding?.publicWebsiteUrl || supabaseConfig.publicWebsiteUrl || 'https://icanera.space';
 
-  // Everything people need is visible up front; the QR codes and transaction
-  // id fold away, except on an invoice where the QR is how the job is tracked.
+  // Keep the receipt compact on screen while ensuring shared files retain the
+  // store identity, contact details, and public-store QR.
   const [shareOpen, setShareOpen] = useState(false);
-  const [includeQr, setIncludeQr] = useState(Boolean(branding?.receiptIncludeQr));
+  // Shared receipt files always include the store QR so a PDF/image remains
+  // useful even when it is forwarded outside the portal.
+  const includeQr = true;
   const [sharingFormat, setSharingFormat] = useState(null);
   const printLock = useRef(false);
   const paperRef = useRef(null);
   const [isPrinting, setIsPrinting] = useState(false);
   const [openSections, setOpenSections] = useState({ items: true });
   const toggleSection = (key) => setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
-  useEffect(() => {
-    setIncludeQr(Boolean(branding?.receiptIncludeQr));
-  }, [branding?.receiptIncludeQr]);
   const items = normalizeTransactionItems(receiptData?.receipt?.items);
   const taxLabel = getTaxTreatmentLabel(items, receiptData?.taxIncluded ?? receiptData?.receipt?.taxIncluded ?? true);
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -204,11 +204,11 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
         websiteUrl: receiptQrValue,
         includeQr,
         companyInfo: {
-          name: storeName,
+          ...(storeNameOverride ? { name: storeNameOverride } : {}),
           address: branding?.address || '',
-          phone: branding?.phone || '',
-          email: branding?.email || '',
-          website: branding?.website || '',
+          phone: storePhone || branding?.phone || '',
+          email: supportEmail || branding?.email || '',
+          website: branding?.website || receiptQrValue,
           logoUrl: branding?.logoUrl || null,
         },
         createdAt: receiptData.timestamp,
@@ -302,12 +302,13 @@ Visit us again at ${storeName}
     transactionId: receiptData.transactionId,
     websiteUrl: receiptQrValue,
     includeQr,
+    sharedFile: true,
     companyInfo: {
-      name: storeName,
+      ...(storeNameOverride ? { name: storeNameOverride } : {}),
       address: branding?.address || '',
-      phone: branding?.phone || '',
-      email: branding?.email || '',
-      website: branding?.website || '',
+      phone: storePhone || branding?.phone || '',
+      email: supportEmail || branding?.email || '',
+      website: branding?.website || receiptQrValue,
       logoUrl: branding?.logoUrl || null,
     },
     createdAt: receiptData.timestamp,
@@ -643,15 +644,16 @@ ${branding?.publicWebsiteUrl || ''}
               <FiChevronDown className={`h-3.5 w-3.5 transition-transform ${shareOpen ? 'rotate-180' : ''}`} />
             </button>
           </div>
-          <label className="flex items-center gap-2 px-4 pb-3 text-xs font-semibold text-[#173d32] sm:px-6">
+          <div className="flex items-center gap-2 px-4 pb-3 text-xs font-semibold text-[#173d32] sm:px-6">
             <input
               type="checkbox"
               checked={includeQr}
-              onChange={(event) => setIncludeQr(event.target.checked)}
+              readOnly
+              disabled
               className="h-4 w-4 accent-[#173d32]"
             />
-            Include the store’s online page QR on this receipt
-          </label>
+            Store name, contact details, and QR are included in every shared file
+          </div>
 
           {shareOpen && (
             <div id="receipt-share-options" className="grid grid-cols-2 gap-1.5 px-3 pb-2.5 sm:grid-cols-6 sm:px-5">
@@ -699,6 +701,7 @@ ${branding?.publicWebsiteUrl || ''}
               {storeLocation && <p className="rc-sub">{storeLocation}</p>}
               {storeAddress && <p className="rc-sub">{storeAddress}</p>}
               {storePhone && <p className="rc-sub">Tel: {storePhone}</p>}
+              {supportEmail && <p className="rc-sub">Email: {supportEmail}</p>}
               <p className="rc-doc">— {docLabel} —</p>
             </header>
 
