@@ -4,11 +4,12 @@
 //   which no scanner can read. Products with a real barcode are never changed here.
 
 import React, { useMemo, useState } from 'react';
-import { FiX } from 'react-icons/fi';
+import { FiPrinter, FiX } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import { supabase } from '../services/supabase';
 import { printableBarcode } from '../utils/barcodeSymbols';
 import { downloadBarcodeSheet, openBarcodeSheet } from '../utils/barcodePdf';
+import { openThermalBarcodePrint } from '../utils/barcodeThermalPrint';
 import { generateStoreBarcode, generateStoreBarcodes, isPlaceholderBarcode, isStoreBarcode } from '../utils/storeBarcodes';
 import { useBackLayer } from '../hooks/useBackLayer';
 
@@ -19,13 +20,21 @@ const BarcodeLabelsModal = ({ products, categories, supermarketId, storeName, is
   const [includePrice, setIncludePrice] = useState(true);
   const [groupByCategory, setGroupByCategory] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [printingThermal, setPrintingThermal] = useState(false);
+  const [thermalWidth, setThermalWidth] = useState(80);
+  const [generatedProductIds, setGeneratedProductIds] = useState([]);
 
   const needing = useMemo(() => products.filter((p) => isPlaceholderBarcode(p.barcode)), [products]);
   const storeMade = useMemo(() => products.filter((p) => isStoreBarcode(p.barcode)), [products]);
+  const justGenerated = useMemo(() => {
+    const ids = new Set(generatedProductIds.map(String));
+    return products.filter((p) => ids.has(String(p.id)));
+  }, [products, generatedProductIds]);
 
   const inScope = useMemo(
-    () => (scope === 'store' ? storeMade : products).filter((p) => !categoryId || p.category_id === categoryId),
-    [scope, storeMade, products, categoryId]
+    () => (scope === 'generated' ? justGenerated : scope === 'store' ? storeMade : products)
+      .filter((p) => !categoryId || p.category_id === categoryId),
+    [scope, justGenerated, storeMade, products, categoryId]
   );
   const printable = useMemo(() => inScope.filter((p) => printableBarcode(p.barcode)), [inScope]);
   const unprintable = inScope.length - printable.length;
@@ -77,7 +86,8 @@ const BarcodeLabelsModal = ({ products, categories, supermarketId, storeName, is
     const done = Object.keys(assigned).length;
     if (done > 0) {
       onBarcodesAssigned(assigned);
-      setScope('store');
+      setGeneratedProductIds(Object.keys(assigned));
+      setScope('generated');
       setCategoryId('');
     }
     if (failed > 0) toast.error(`❌ ${failed} product${failed === 1 ? '' : 's'} could not be given a barcode. Press Generate again to retry.`);
@@ -93,6 +103,28 @@ const BarcodeLabelsModal = ({ products, categories, supermarketId, storeName, is
     } catch (error) {
       console.error('❌ Error building the barcode sheet:', error);
       toast.error('❌ Could not build the barcode sheet');
+    }
+  };
+
+  const printThermal = () => {
+    setPrintingThermal(true);
+    try {
+      const result = openThermalBarcodePrint({
+        products: printable,
+        storeName,
+        includePrice,
+        rollWidth: thermalWidth,
+        formatPrice: formatCurrency
+      });
+      toast.success(`🖨️ ${labelWord(result.printed)} sent to the ${thermalWidth} mm thermal print dialog.`);
+      if (result.skipped.length > 0) {
+        toast.info(`${result.skipped.length} label${result.skipped.length === 1 ? '' : 's'} skipped because the code is not a printable EAN barcode.`, { autoClose: 5000 });
+      }
+    } catch (error) {
+      console.error('❌ Error opening thermal barcode print:', error);
+      toast.error(error.message || '❌ Could not open the thermal barcode print dialog');
+    } finally {
+      setPrintingThermal(false);
     }
   };
 
@@ -153,6 +185,7 @@ const BarcodeLabelsModal = ({ products, categories, supermarketId, storeName, is
                   onChange={(e) => setScope(e.target.value)}
                   className="mt-1 w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-green-500 text-sm bg-white font-normal"
                 >
+                  {justGenerated.length > 0 && <option value="generated">Just generated ({justGenerated.length})</option>}
                   <option value="store">Store-made barcodes ({storeMade.length})</option>
                   <option value="all">All products ({products.length})</option>
                 </select>
@@ -181,6 +214,35 @@ const BarcodeLabelsModal = ({ products, categories, supermarketId, storeName, is
                 <input type="checkbox" checked={groupByCategory} onChange={(e) => setGroupByCategory(e.target.checked)} className="h-4 w-4" />
                 Group by category
               </label>
+            </div>
+
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h4 className="text-sm font-bold text-gray-800">Thermal barcode printer</h4>
+                  <p className="text-xs text-gray-600">One label per roll section. Choose the thermal printer in the browser print dialog.</p>
+                </div>
+                <label className="text-xs font-semibold text-gray-700">
+                  Roll width
+                  <select
+                    value={thermalWidth}
+                    onChange={(e) => setThermalWidth(Number(e.target.value))}
+                    className="ml-2 rounded border border-gray-300 bg-white px-2 py-1.5 text-sm font-normal"
+                  >
+                    <option value={80}>80 mm</option>
+                    <option value={58}>58 mm</option>
+                  </select>
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={printThermal}
+                disabled={printable.length === 0 || generating || printingThermal}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <FiPrinter className="h-4 w-4" />
+                {printingThermal ? 'Preparing thermal labels…' : `Print ${labelWord(printable.length)} on thermal printer`}
+              </button>
             </div>
 
             <p className="text-xs text-gray-600">
