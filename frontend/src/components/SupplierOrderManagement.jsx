@@ -2204,6 +2204,7 @@ const SupplierOrderManagement = ({ onPosUpdated, businessProfileId = null, super
           suppliers={suppliers}
           businessProfileId={activeBusinessProfileId}
           pricingMode={wholesalePricingMode}
+          supermarketId={storeId}
           onClose={() => setShowCreateModal(false)}
           onSuccess={() => {
             setShowCreateModal(false);
@@ -2426,7 +2427,7 @@ const CoFold = ({ icon, title, summary, tone, open, onToggle, hasError, sectionR
   </section>
 );
 
-const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, onSuccess }) => {
+const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', supermarketId = null, onClose, onSuccess }) => {
   const [selectedSupplier, setSelectedSupplier] = useState('');
   const [orderItems, setOrderItems] = useState([]);
   const [newItem, setNewItem] = useState({
@@ -2545,7 +2546,9 @@ const CreateOrderModal = ({ suppliers, pricingMode = 'supplier_price', onClose, 
         notes,
         orderedBy: managerId, // Use internal user ID, not auth_id
         // The store receiving the goods: stock is added to it when the order is marked received
-        supermarketId: parsedUser.supermarket_id || null
+        // Prefer the store resolved by SupplierOrderManagement. A dual-role
+        // owner's localStorage session can be stale or omit supermarket_id.
+        supermarketId: supermarketId || parsedUser.supermarket_id || null
       };
 
       const response = await supplierOrdersService.createPurchaseOrder(orderData);

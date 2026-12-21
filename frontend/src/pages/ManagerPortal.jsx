@@ -5145,16 +5145,27 @@ _Automated Business Report System_`)}`;
   };
 
   // Load Team Performance Analytics from Supabase
-  const loadTeamPerformanceAnalytics = async () => {
+  const loadTeamPerformanceAnalytics = useCallback(async () => {
     try {
+      // Dashboard data starts loading in parallel with the manager profile.
+      // Do not send literal `undefined`/`null` UUID filters while that profile
+      // is still being resolved (this is especially visible for store owners
+      // who also use the supplier role).
+      const supermarketId = managerProfile?.supermarket_id;
+      const managerId = managerProfile?.id;
+      if (!supermarketId || !managerId) {
+        setTeamPerformance([]);
+        return;
+      }
+
       // Get only THIS manager's own cashiers in THIS supermarket — never
       // the whole users table (other managers' cashiers must stay hidden).
       const { data: employees, error: employeeError } = await supabase
         .from('users')
         .select('id, full_name, email, role, created_at')
         .eq('role', 'employee')
-        .eq('supermarket_id', managerProfile.supermarket_id)
-        .eq('manager_id', managerProfile.id);
+        .eq('supermarket_id', supermarketId)
+        .eq('manager_id', managerId);
 
       if (employeeError) {
         console.error('Error loading employees:', employeeError);
@@ -5172,7 +5183,7 @@ _Automated Business Report System_`)}`;
       const { data: allTransactions } = await supabase
         .from('transactions')
         .select('cashier_id, total_amount, created_at')
-        .eq('supermarket_id', managerProfile.supermarket_id);
+        .eq('supermarket_id', supermarketId);
 
       const teamData = await Promise.all(employees.map(async (employee) => {
         // Calculate employee's sales
@@ -5215,7 +5226,7 @@ _Automated Business Report System_`)}`;
     } catch (error) {
       console.error('Error loading team performance:', error);
     }
-  };
+  }, [managerProfile?.id, managerProfile?.supermarket_id]);
 
   // Load Inventory Insights from Supabase
   const loadInventoryInsights = async () => {
@@ -5538,6 +5549,15 @@ _Automated Business Report System_`)}`;
       loadRealTimeDataForReports(), loadReportAccessRequests(), loadPurchaseOrderStats()
     ]);
   };
+
+  // The first dashboard load is parallel with loadManagerProfile(). Retry the
+  // manager-scoped analytics once the real profile IDs are available instead
+  // of relying on the next 30-second dashboard refresh.
+  useEffect(() => {
+    if (offlineWarmup || !navigator.onLine) return;
+    if (!managerProfile?.id || !managerProfile?.supermarket_id) return;
+    loadTeamPerformanceAnalytics();
+  }, [offlineWarmup, loadTeamPerformanceAnalytics]);
 
   // Make update function globally available
   useEffect(() => {

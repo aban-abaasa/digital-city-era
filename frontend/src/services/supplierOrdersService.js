@@ -159,10 +159,14 @@ export const getActiveSuppliers = async (supermarketId = null) => {
         .from('suppliers')
         .select('id, user_id, company_name, contact_email, contact_phone, is_active')
         .or('is_active.eq.true,is_active.is.null'),
-      supabase
-        .from('supermarkets')
-        .select('pichin_business_profile_id, owner_supplies_store')
-        .not('pichin_business_profile_id', 'is', null)
+      (() => {
+        let query = supabase
+          .from('supermarkets')
+          .select('id, pichin_business_profile_id, owner_user_id, owner_supplies_store');
+        return supermarketId
+          ? query.eq('id', supermarketId)
+          : query.not('pichin_business_profile_id', 'is', null);
+      })()
     ]);
     const { data: publishedBusinesses, error: directoryError } = directoryResult;
     const { data: businessProfiles, error: profilesError } = profilesResult;
@@ -171,13 +175,43 @@ export const getActiveSuppliers = async (supermarketId = null) => {
 
     if (directoryError && profilesError && supplierProfilesError) throw directoryError;
 
-    const enabledStoreBusinessProfileIds = new Set((storeFlags || [])
-      .filter((store) => store.owner_supplies_store === true)
-      .map((store) => String(store.pichin_business_profile_id)));
-    const disabledStoreBusinessProfileIds = new Set((storeFlags || [])
-      .filter((store) => store.owner_supplies_store === false
-        && !enabledStoreBusinessProfileIds.has(String(store.pichin_business_profile_id)))
-      .map((store) => String(store.pichin_business_profile_id)));
+    // The owner-supplier opt-in belongs to one receiving store. Do not use
+    // another store's flag to hide or expose this business for every store.
+    // All non-owner suppliers remain globally discoverable as before.
+    const currentStore = supermarketId
+      ? (storeFlags || []).find((store) => String(store.id) === String(supermarketId))
+      : null;
+    const currentStoreOwnerBusinessProfileId = currentStore?.pichin_business_profile_id || null;
+    const ownerSupplierDisabledForCurrentStore = Boolean(
+      supermarketId
+      && currentStore
+      && currentStore.owner_supplies_store === false
+    );
+    let currentStoreOwnerIds = new Set(
+      [currentStore?.owner_user_id].filter(Boolean).map((id) => String(id))
+    );
+
+    if (currentStore?.owner_user_id) {
+      const { data: ownerUser } = await supabase
+        .from('users')
+        .select('id, auth_id')
+        .or(`id.eq.${currentStore.owner_user_id},auth_id.eq.${currentStore.owner_user_id}`)
+        .limit(1)
+        .maybeSingle();
+      currentStoreOwnerIds = new Set([
+        ...currentStoreOwnerIds,
+        ownerUser?.id,
+        ownerUser?.auth_id
+      ].filter(Boolean).map((id) => String(id)));
+    }
+
+    const isDisabledOwnerSupplier = (supplierUserId, supplierBusinessProfileId) => {
+      if (!ownerSupplierDisabledForCurrentStore) return false;
+      if (currentStoreOwnerBusinessProfileId && supplierBusinessProfileId) {
+        return String(currentStoreOwnerBusinessProfileId) === String(supplierBusinessProfileId);
+      }
+      return currentStoreOwnerIds.has(String(supplierUserId));
+    };
 
     const seen = new Set();
     const suppliers = [];
@@ -185,7 +219,7 @@ export const getActiveSuppliers = async (supermarketId = null) => {
       const profile = listing.business_profiles;
       const supplierId = listing.supplier_user_id || profile?.user_id;
       if (!supplierId || seen.has(listing.business_profile_id)
-          || disabledStoreBusinessProfileIds.has(String(listing.business_profile_id))) return;
+          || isDisabledOwnerSupplier(supplierId, listing.business_profile_id)) return;
       seen.add(listing.business_profile_id);
       const name = profile?.business_name || listing.supplier_type || 'Supplier';
       suppliers.push({
@@ -208,7 +242,7 @@ export const getActiveSuppliers = async (supermarketId = null) => {
       const type = String(profile.business_type || '').toLowerCase();
       const isSupplierBusiness = ['wholesale', 'supplier', 'factory', 'hardware', 'raw material'].some(value => type.includes(value));
       if (!isSupplierBusiness || !profile.user_id || seen.has(profile.id)
-          || disabledStoreBusinessProfileIds.has(String(profile.id))) return;
+          || isDisabledOwnerSupplier(profile.user_id, profile.id)) return;
       seen.add(profile.id);
       const supplierId = profile.user_id;
       suppliers.push({
@@ -234,6 +268,7 @@ export const getActiveSuppliers = async (supermarketId = null) => {
         && ['wholesale', 'supplier', 'factory', 'hardware', 'raw material'].some((value) =>
           String(profile.business_type || '').toLowerCase().includes(value))
       );
+      if (isDisabledOwnerSupplier(supplier.user_id, businessProfile?.id)) return;
       listedSupplierIds.add(String(supplier.user_id));
       suppliers.push({
         id: supplier.user_id,
