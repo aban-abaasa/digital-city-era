@@ -327,6 +327,7 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [editValues, setEditValues] = useState({});
+  const [deletingProductId, setDeletingProductId] = useState(null);
   const [sortField, setSortField] = useState('name');
   const [filterCategory, setFilterCategory] = useState('all');
   const [filterExpiry, setFilterExpiry] = useState('all'); // all | expired | week | month | offer
@@ -2351,6 +2352,62 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
     }
   };
 
+  const deleteProduct = async (product) => {
+    if (!isAdmin) {
+      toast.error('❌ Only Admins can delete products');
+      return;
+    }
+    if (!product?.id) return;
+
+    const productName = product.name || 'this product';
+    if (!window.confirm(`Permanently delete "${productName}"? Its inventory and batches will also be removed. This cannot be undone.`)) {
+      return;
+    }
+
+    const storeId = supermarketId || await inventoryService.getCurrentSupermarketId();
+    if (!storeId) {
+      toast.error('No supermarket is assigned to this admin account.');
+      return;
+    }
+
+    setDeletingProductId(product.id);
+    try {
+      const { data: deletedRows, error } = await supabase
+        .from('products')
+        .delete()
+        .eq('id', product.id)
+        .eq('supermarket_id', storeId)
+        .select('id');
+      if (error) throw error;
+      if (!deletedRows?.length) {
+        throw new Error('Product was not found or you do not have permission to delete it.');
+      }
+
+      const nextProducts = products.filter((item) => item.id !== product.id);
+      const nextInventory = { ...inventoryMap };
+      delete nextInventory[product.id];
+      setProducts(nextProducts);
+      setFilteredProducts((previous) => previous.filter((item) => item.id !== product.id));
+      setInventoryMap(nextInventory);
+      setStableMap((previous) => {
+        const next = { ...previous };
+        delete next[product.id];
+        return next;
+      });
+      setBatchRows((previous) => previous.filter((batch) => batch.product_id !== product.id));
+      if (editingId === product.id) cancelEdit();
+      if (expandedId === product.id) setExpandedId(null);
+      if (batchProductId === product.id) setBatchProductId(null);
+      calculateStats(nextProducts, nextInventory);
+      toast.success(`✅ ${productName} was deleted.`);
+    } catch (error) {
+      console.error('❌ Failed to delete product:', error);
+      toast.error(`Could not delete ${productName}: ${error.message || 'the server rejected the request'}`);
+    } finally {
+      setDeletingProductId(null);
+    }
+  };
+
   const exportInventory = (format = 'csv') => {
     if (filteredProducts.length === 0) {
       toast.info('No products to export yet');
@@ -2401,7 +2458,7 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
   }
 
   // Classic, flat look: hairline borders, small radii, one accent. Shared button styles keep the toolbar uniform.
-  const toolBtn = 'px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm rounded border oi-btn flex items-center justify-center gap-1 font-medium whitespace-nowrap';
+  const toolBtn = 'shrink-0 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm rounded border oi-btn flex items-center justify-center gap-1 font-medium whitespace-nowrap';
   const toolBtnOn = 'oi-btn-ghost';
   const toolBtnOff = 'bg-gray-50 text-gray-400 border-gray-200 cursor-not-allowed';
 
@@ -2497,7 +2554,7 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
       {activeTab === 'products' && offersProducts && (
       <>
       {/* One flat toolbar: figures, actions, then search — instead of three separate boxes */}
-      <div className="oi-panel p-2.5 sm:p-3 space-y-2.5">
+      <div className="oi-panel min-w-0 p-2.5 sm:p-3 space-y-2.5">
         <div className="oi-summary-head">
           <div className="min-w-0">
             <span className="oi-summary-title">Inventory overview</span>
@@ -2533,7 +2590,7 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <div className="grid min-w-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             onClick={() => {
               if (!isAdmin) {
@@ -2674,7 +2731,7 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
             onClick={deleteAllProducts}
             disabled={!isAdmin || refreshing || products.length === 0}
             title="Permanently delete all products for this supermarket"
-            className={`${toolBtn} col-span-2 sm:col-span-1 sm:ml-auto ${isAdmin ? 'oi-btn-danger disabled:opacity-50' : toolBtnOff}`}
+            className={`${toolBtn} col-span-2 sm:col-span-1 ${isAdmin ? 'oi-btn-danger disabled:opacity-50' : toolBtnOff}`}
           >
             <FiTrash2 className="h-4 w-4" />
             <span>Delete all</span>
@@ -3067,6 +3124,16 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
                     <button onClick={() => toggleProductStatus(product)} disabled={!isAdmin} className={`flex-1 px-3 py-2 rounded-lg text-sm font-semibold ${ product.is_active ? isAdmin ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-green-100 text-green-700 opacity-60' : isAdmin ? 'bg-red-100 text-red-700 hover:bg-red-200' : 'bg-red-100 text-red-700 opacity-60' }`}>
                       {product.is_active ? '✅ Active' : '❌ Inactive'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteProduct(product)}
+                      disabled={!isAdmin || deletingProductId === product.id}
+                      title="Permanently delete this product"
+                      className="flex-1 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <FiTrash2 className="mr-1 inline h-3.5 w-3.5" />
+                      {deletingProductId === product.id ? 'Deleting…' : 'Delete'}
+                    </button>
                   </div>
                 </div>
               );
@@ -3154,18 +3221,28 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
                   </span>
                 </div>
 
-                <div className="flex gap-2 sm:w-44 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <button onClick={() => startEdit(product)} disabled={!isAdmin} className={`flex-1 sm:flex-none sm:w-full px-2 py-2 sm:py-1.5 rounded text-xs sm:text-sm font-semibold ${ isAdmin ? 'oi-btn oi-btn-ghost border' : 'bg-gray-100 text-gray-400 cursor-not-allowed' }`}>
+                <div className="grid min-w-0 grid-cols-2 gap-2 sm:flex sm:w-[22rem] sm:flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <button onClick={() => startEdit(product)} disabled={!isAdmin} className={`min-w-0 flex-1 px-2 py-2 sm:py-1.5 rounded text-xs sm:text-sm font-semibold ${ isAdmin ? 'oi-btn oi-btn-ghost border' : 'bg-gray-100 text-gray-400 cursor-not-allowed' }`}>
                     <FiEdit className="h-3 w-3 inline mr-1" />
                     Edit
                   </button>
                   {expiryReady && (
-                    <button onClick={() => setBatchProductId(product.id)} title="Batches, qualities & expiry dates" className="flex-1 sm:flex-none px-2 py-2 sm:py-1.5 rounded text-xs sm:text-sm font-semibold oi-btn oi-btn-ghost border whitespace-nowrap">
+                    <button onClick={() => setBatchProductId(product.id)} title="Batches, qualities & expiry dates" className="min-w-0 flex-1 px-2 py-2 sm:py-1.5 rounded text-xs sm:text-sm font-semibold oi-btn oi-btn-ghost border whitespace-nowrap">
                       📦 Batches
                     </button>
                   )}
-                  <button onClick={() => toggleProductStatus(product)} disabled={!isAdmin} className={`flex-1 sm:flex-none sm:w-full px-2 py-2 sm:py-1.5 rounded text-xs sm:text-sm font-semibold ${ product.is_active ? isAdmin ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-green-100 text-green-700 opacity-60' : isAdmin ? 'bg-red-100 text-red-700 hover:bg-red-200' : 'bg-red-100 text-red-700 opacity-60' }`}>
+                  <button onClick={() => toggleProductStatus(product)} disabled={!isAdmin} className={`min-w-0 flex-1 px-2 py-2 sm:py-1.5 rounded text-xs sm:text-sm font-semibold ${ product.is_active ? isAdmin ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-green-100 text-green-700 opacity-60' : isAdmin ? 'bg-red-100 text-red-700 hover:bg-red-200' : 'bg-red-100 text-red-700 opacity-60' }`}>
                     {product.is_active ? '✅' : '❌'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteProduct(product)}
+                    disabled={!isAdmin || deletingProductId === product.id}
+                    title="Permanently delete this product"
+                    className="min-w-0 flex-1 rounded bg-red-50 px-2 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 sm:py-1.5 sm:text-sm"
+                  >
+                    <FiTrash2 className="mr-1 inline h-3 w-3" />
+                    {deletingProductId === product.id ? 'Deleting…' : 'Delete'}
                   </button>
                 </div>
               </div>
