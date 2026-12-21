@@ -475,6 +475,9 @@ class ReceiptService {
     const companyInfo = await this.getCompanyInfo(saleData.companyInfo);
     const storeName = String(companyInfo.name || saleData.companyInfo?.name || FALLBACK_COMPANY_INFO.name).trim();
     const includeQr = receipt.includeQr || saleData.sharedFile === true;
+    const qrValue = /^https?:\/\//i.test(String(receipt.websiteUrl || ''))
+      ? receipt.websiteUrl
+      : 'https://icanera.space';
     const isInvoice = receipt.paymentStatus !== 'paid';
     const docLabel = receipt.documentLabel
       ? `${receipt.documentLabel} ${isInvoice ? 'Invoice' : 'Receipt'}`
@@ -490,9 +493,9 @@ class ReceiptService {
     const pageWidth = 80;
     const margin = 5;
     const mastheadHeight = 44;
-    // Classic indigo stationery with a warm gold rule. The page remains
+    // Classic charcoal stationery with a warm gold rule. The page remains
     // thermal-width, while colour PDFs retain a polished keepsake feel.
-    doc.setFillColor(49, 46, 129);
+    doc.setFillColor(31, 41, 51);
     doc.rect(0, 0, pageWidth, mastheadHeight, 'F');
     doc.setFillColor(196, 160, 82);
     doc.rect(0, mastheadHeight, pageWidth, 1.2, 'F');
@@ -541,7 +544,7 @@ class ReceiptService {
     // Document type — RECEIPT when fully paid, INVOICE with a status tag
     // when there's a balance due.
     doc.setFontSize(11);
-    doc.setTextColor(49, 46, 129);
+    doc.setTextColor(31, 41, 51);
     doc.text(docLabel.toUpperCase(), pageWidth/2, yPos, { align: 'center' });
     yPos += 5;
     if (isInvoice) {
@@ -581,7 +584,7 @@ class ReceiptService {
     // Items header
     doc.setFillColor(250, 248, 241);
     doc.roundedRect(margin, yPos - 3, pageWidth - margin * 2, 7, 1.5, 1.5, 'F');
-    doc.setTextColor(49, 46, 129);
+    doc.setTextColor(31, 41, 51);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.text('ITEMS', margin, yPos);
@@ -593,7 +596,7 @@ class ReceiptService {
         doc.setFillColor(250, 248, 241);
         doc.rect(margin, yPos - 2.5, pageWidth - margin * 2, 9, 'F');
       }
-      doc.setTextColor(49, 46, 129);
+      doc.setTextColor(31, 41, 51);
       const itemName = doc.splitTextToSize(`${index + 1}. ${item.name}`, pageWidth - margin * 2);
       doc.text(itemName, margin, yPos);
       yPos += Math.max(3, itemName.length * 3)
@@ -620,7 +623,7 @@ class ReceiptService {
       yPos += 4;
     }
     // Final total
-    doc.setFillColor(49, 46, 129);
+    doc.setFillColor(31, 41, 51);
     doc.roundedRect(margin, yPos - 5, pageWidth - margin * 2, 12, 1.5, 1.5, 'F');
     doc.setFontSize(11);
     doc.setTextColor(255, 253, 248);
@@ -662,13 +665,13 @@ class ReceiptService {
       if (includeQr) {
       yPos += 2;
       doc.setFillColor(250, 248, 241);
-      const websiteQr = await QRCode.toDataURL(receipt.websiteUrl || window.location.origin, { margin: 1, width: 200 });
+      const websiteQr = await QRCode.toDataURL(qrValue, { margin: 1, width: 200 });
       const qrSize = 20;
       doc.roundedRect(19, yPos - 2, 42, 27, 2, 2, 'F');
       doc.addImage(websiteQr, 'PNG', (pageWidth - qrSize) / 2, yPos, qrSize, qrSize);
       yPos += qrSize + 1;
       doc.setFontSize(6);
-      doc.setTextColor(49, 46, 129);
+      doc.setTextColor(31, 41, 51);
       doc.text('SCAN TO VISIT OUR STORE', pageWidth / 2, yPos, { align: 'center' });
       yPos += 3;
       }
@@ -682,7 +685,7 @@ class ReceiptService {
     doc.line(margin, yPos, pageWidth - margin, yPos);
     yPos += 6;
     doc.setFontSize(8);
-    doc.setTextColor(49, 46, 129);
+    doc.setTextColor(31, 41, 51);
     doc.setFont('helvetica', 'bold');
     doc.text('Webale nyo! Thank you for your purchase.', pageWidth/2, yPos, { align: 'center' });
     yPos += 4;

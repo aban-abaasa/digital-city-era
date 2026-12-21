@@ -59,7 +59,10 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
   // balance still owed (unpaid/partial service drop-off, etc.) is an INVOICE.
   const isInvoice = receiptData?.paymentStatus && receiptData.paymentStatus !== 'paid';
   const docLabel = isInvoice ? 'Invoice' : 'Receipt';
-  const receiptQrValue = branding?.publicWebsiteUrl || supabaseConfig.publicWebsiteUrl || 'https://icanera.space';
+  const configuredQrValue = branding?.publicWebsiteUrl || supabaseConfig.publicWebsiteUrl;
+  const receiptQrValue = /^https?:\/\//i.test(String(configuredQrValue || ''))
+    ? configuredQrValue
+    : 'https://icanera.space';
 
   // Keep the receipt compact on screen while ensuring shared files retain the
   // store identity, contact details, and public-store QR.
@@ -608,7 +611,7 @@ ${branding?.publicWebsiteUrl || ''}
         )}
 
         {receiptData.localServerSale && (
-          <p className="bg-[#eef2ff] px-4 py-1.5 text-xs font-semibold text-[#312e81] sm:px-6">
+          <p className="bg-[#f3ead2] px-4 py-1.5 text-xs font-semibold text-[#5b4516] sm:px-6">
             Saved on this business server. The cloud copy will sync when internet returns.
           </p>
         )}
@@ -670,7 +673,7 @@ ${branding?.publicWebsiteUrl || ''}
                 <span>SMS image</span>
               </button>
               <button onClick={() => { handleShareFile('pdf', 'share'); setShareOpen(false); }} className={SHARE_TILE}>
-                <FiFileText className="h-4 w-4 text-[#454d83]" />
+                <FiFileText className="h-4 w-4 text-[#173d32]" />
                 <span>Share PDF</span>
               </button>
               <button onClick={() => { handleShareFile('image', 'share'); setShareOpen(false); }} className={SHARE_TILE}>
@@ -683,7 +686,7 @@ ${branding?.publicWebsiteUrl || ''}
               </button>
               {canNativeShare && (
                 <button onClick={() => { handleNativeShare(); setShareOpen(false); }} className={SHARE_TILE}>
-                  <FiShare2 className="h-4 w-4 text-[#454d83]" />
+                  <FiShare2 className="h-4 w-4 text-[#173d32]" />
                   <span>More…</span>
                 </button>
               )}

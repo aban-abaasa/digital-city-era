@@ -36,14 +36,6 @@ export const useSupermarketBranding = () => {
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      if (!navigator.onLine) {
-        // Branding is optional at startup. Do not delay offline portal
-        // switching by asking auth, inventory, or the local server for it.
-        setSupermarket(null);
-        setBusinessProfile(null);
-        setPublicWebsiteUrl(window.location.origin);
-        return;
-      }
       if (supabaseConfig.localBusinessServer) {
         const storeName = await getLocalStoreName();
         setSupermarket({ name: storeName, business_type: supabaseConfig.businessType || 'supermarket' });
@@ -51,6 +43,14 @@ export const useSupermarketBranding = () => {
         // The install package gets this from the cloud pairing response, so
         // a receipt printed on a LAN still opens the store's public page.
         setPublicWebsiteUrl(supabaseConfig.publicWebsiteUrl || 'https://icanera.space');
+        return;
+      }
+      if (!navigator.onLine) {
+        // Cloud branding is optional at startup. Do not delay offline portal
+        // switching by asking auth or inventory for data that cannot load.
+        setSupermarket(null);
+        setBusinessProfile(null);
+        setPublicWebsiteUrl(window.location.origin);
         return;
       }
 
