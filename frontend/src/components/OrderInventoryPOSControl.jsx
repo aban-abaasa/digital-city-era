@@ -1581,8 +1581,12 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
           const stock = Math.max(0, Math.floor(Number(row?.stock) || 0));
           const flavorId = createOfflineUuid();
           if (!flavorId) throw new Error('This browser cannot safely create an offline product ID.');
-          const flavorProduct = { id: flavorId, ...flavor, current_stock: stock, images: [] };
-          localFlavors.push(flavorProduct);
+          // Stock is an inventory value, not a products-table column. Keep it
+          // on the local display row, but never put it in the queued product
+          // payload sent to PostgREST.
+          const flavorProduct = { id: flavorId, ...flavor, images: [] };
+          const localFlavorProduct = { ...flavorProduct, current_stock: stock };
+          localFlavors.push(localFlavorProduct);
           await enqueuePortalMutation('admin-product-create', ownerId, {
             product: flavorProduct,
             inventory: { product_id: flavorProduct.id, supermarket_id: storeId, current_stock: stock, reserved_stock: 0, minimum_stock: 10, reorder_point: 20, reorder_quantity: 100 },

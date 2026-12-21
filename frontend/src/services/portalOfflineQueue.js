@@ -191,10 +191,32 @@ async function uploadQueuedProductPhoto(file) {
   return uploadDeduplicatedProductPhoto({ file });
 }
 
+// `current_stock` and the other stock-control values belong to `inventory`,
+// not `products`. Older offline records (and some flavor rows created before
+// this queue was introduced) carried those display-only values on the product
+// object. PostgREST rejects the whole upsert when even one such key is sent,
+// which left the record retrying forever on both cloud and local-server tills.
+const stripInventoryFieldsFromProduct = (product = {}) => {
+  const databaseProduct = { ...product };
+  [
+    'current_stock',
+    'available_stock',
+    'reserved_stock',
+    'minimum_stock',
+    'reorder_point',
+    'reorder_quantity',
+    'quantity',
+    'stock',
+    'inventory',
+  ].forEach((field) => delete databaseProduct[field]);
+  return databaseProduct;
+};
+
 async function syncAdminProduct(record) {
   const { product, inventory, imageFile, batch } = record.payload;
+  const productForDatabase = stripInventoryFieldsFromProduct(product);
   const { error: productError } = await supabase.from('products')
-    .upsert(product, { onConflict: 'id' });
+    .upsert(productForDatabase, { onConflict: 'id' });
   if (productError) throw productError;
 
   if (inventory) {
@@ -214,7 +236,7 @@ async function syncAdminProduct(record) {
 
   const imageUrl = await uploadQueuedProductPhoto(imageFile);
   if (imageUrl) {
-    const { error } = await supabase.from('products').update({ images: [imageUrl] }).eq('id', product.id);
+    const { error } = await supabase.from('products').update({ images: [imageUrl] }).eq('id', productForDatabase.id);
     if (error) throw error;
   }
 
@@ -222,12 +244,12 @@ async function syncAdminProduct(record) {
     const missingBatchSupport = (error) => error?.code === '42883' || error?.code === '42P01'
       || /add_product_batch|product_inventory_batches|does not exist|schema cache/i.test(error?.message || '');
     const { data: existing, error: lookupError } = await supabase.from('product_inventory_batches')
-      .select('id').eq('product_id', product.id).eq('batch_number', batch.batchNumber).eq('expiry_date', batch.expiryDate).limit(1);
+      .select('id').eq('product_id', productForDatabase.id).eq('batch_number', batch.batchNumber).eq('expiry_date', batch.expiryDate).limit(1);
     if (lookupError && !missingBatchSupport(lookupError)) throw lookupError;
     if (lookupError) return;
     if (!existing?.length) {
       const { error } = await supabase.rpc('add_product_batch', {
-        p_product_id: product.id,
+        p_product_id: productForDatabase.id,
         p_batch_number: batch.batchNumber,
         p_expiry_date: batch.expiryDate,
         p_quantity: batch.quantity,
@@ -241,7 +263,8 @@ async function syncAdminProduct(record) {
 async function syncAdminProductUpdate(record) {
   const { productId, supermarketId, updates, inventory, imageFile } = record.payload;
   const imageUrl = await uploadQueuedProductPhoto(imageFile);
-  const productUpdates = imageUrl ? { ...updates, images: [imageUrl] } : updates;
+  const databaseUpdates = stripInventoryFieldsFromProduct(updates);
+  const productUpdates = imageUrl ? { ...databaseUpdates, images: [imageUrl] } : databaseUpdates;
   const { error: productError } = await supabase.from('products').update(productUpdates).eq('id', productId);
   if (productError) throw productError;
   if (inventory) {
