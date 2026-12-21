@@ -44,7 +44,10 @@ async function main() {
   required(join(targetRoot, '.env.local-sync'), 'the existing .env.local-sync file');
   required(join(targetRoot, 'docker-compose.yml'), 'the existing docker-compose.yml');
   required(join(targetRoot, 'docker-compose.local-business.yml'), 'the existing local-business Compose file');
-  required(join(targetRoot, 'local-server', 'web', 'app'), 'the existing app shell');
+  // Older or interrupted updates may have lost web/app. The bootstrap package
+  // contains a complete app shell and can repair that directory, so do not
+  // reject the installation before the repair can run.
+  required(join(targetRoot, 'local-server', 'web'), 'the existing local web directory');
   required(join(targetRoot, 'local-server', 'agent'), 'the existing sync agent');
 
   const confirmation = await ask('This updates the app shell and sync agent, reapplies the local sync schema, keeps Docker data volumes, and creates a rollback copy. Type UPDATE to continue');
@@ -98,8 +101,10 @@ async function main() {
     console.log('\nStopping only the local app and sync agent...');
     runCompose(targetRoot, composeFiles, ['stop', 'business-local-app', 'business-local-sync-agent']);
 
-    renameSync(appRoot, backupApp);
-    appPromoted = true;
+    if (existsSync(appRoot)) {
+      cpSync(appRoot, backupApp, { recursive: true, force: true });
+      appPromoted = true;
+    }
     renameSync(installedAgent, backupAgent);
     agentMoved = true;
     renameSync(composeOverride, backupComposeOverride);
@@ -110,7 +115,10 @@ async function main() {
     }
     if (hadMetadataFile) cpSync(metadataFile, backupMetadataFile, { force: true });
 
-    renameSync(stagedApp, appRoot);
+    removeIfPresent(appRoot);
+    mkdirSync(appRoot, { recursive: true });
+    cpSync(stagedApp, appRoot, { recursive: true, force: true });
+    if (!existsSync(join(appRoot, 'index.html'))) throw new Error('The new app shell did not contain index.html.');
     appReplaced = true;
     cpSync(join(packageRoot, 'agent'), installedAgent, { recursive: true, force: true });
     cpSync(join(packageRoot, 'agent', 'docker-compose.override.yml'), composeOverride, { force: true });
@@ -136,7 +144,10 @@ async function main() {
     console.error(`\nUpdate failed: ${error.message}`);
     try { runCompose(targetRoot, composeFiles, ['stop', 'business-local-app', 'business-local-sync-agent']); } catch { /* best effort before rollback */ }
     if (appReplaced) removeIfPresent(appRoot);
-    if (appPromoted && existsSync(backupApp)) renameSync(backupApp, appRoot);
+    if (appPromoted && existsSync(backupApp)) {
+      removeIfPresent(appRoot);
+      cpSync(backupApp, appRoot, { recursive: true, force: true });
+    }
     if (agentMoved) removeIfPresent(installedAgent);
     if (agentMoved && existsSync(backupAgent)) renameSync(backupAgent, installedAgent);
     if (composeMoved) removeIfPresent(composeOverride);

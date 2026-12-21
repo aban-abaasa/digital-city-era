@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  cp,
   mkdir,
   readFile,
   readdir,
-  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -87,6 +87,15 @@ async function readCurrentVersion() {
   }
 }
 
+async function hasAppShell() {
+  try {
+    await readFile(join(appRoot, 'index.html'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function updateManifestUrl(payload) {
   const manifestUrl = new URL(String(payload.manifest_url || payload.manifestUrl || ''));
   if (manifestUrl.protocol !== 'https:') {
@@ -156,6 +165,20 @@ async function removeOldBackups() {
   }
 }
 
+async function copyDirectoryContents(source, destination) {
+  await mkdir(destination, { recursive: true });
+  const entries = await readdir(source, { withFileTypes: true });
+  for (const entry of entries) {
+    const sourcePath = join(source, entry.name);
+    const destinationPath = join(destination, entry.name);
+    if (entry.isDirectory()) {
+      await copyDirectoryContents(sourcePath, destinationPath);
+    } else {
+      await cp(sourcePath, destinationPath, { force: true });
+    }
+  }
+}
+
 async function swapApp(stagedApp, version, currentVersion) {
   const backupName = `app-${Date.now()}-${currentVersion}`;
   const backupApp = join(backupRoot, backupName);
@@ -163,12 +186,20 @@ async function swapApp(stagedApp, version, currentVersion) {
   let previousRelease = null;
   try { previousRelease = await readFile(releaseFile); } catch { /* legacy install has no release marker */ }
   await mkdir(backupRoot, { recursive: true });
-
-  // Rename is same-filesystem and leaves the old app recoverable if the new
-  // directory cannot be promoted. No database or Docker volume is touched.
-  await rename(appRoot, backupApp);
+  let hadCurrentApp = false;
   try {
-    await rename(stagedApp, appRoot);
+    await readdir(appRoot);
+    hadCurrentApp = true;
+  } catch { /* a damaged install may have no app directory yet */ }
+
+  try {
+    // Do not rename the live app directory. It is a Docker bind mount on
+    // Windows, where directory renames can detach the nginx mount and leave
+    // every SPA route returning 500. Keep a copy for rollback, then copy the
+    // verified release contents into the existing mount.
+    if (hadCurrentApp) await copyDirectoryContents(appRoot, backupApp);
+    await copyDirectoryContents(stagedApp, appRoot);
+    await readFile(join(appRoot, 'index.html'));
     await writeFile(
       releaseFile,
       `${JSON.stringify({ product: 'digital-city-era-local-server', version, updatedAt: new Date().toISOString() })}\n`,
@@ -176,8 +207,10 @@ async function swapApp(stagedApp, version, currentVersion) {
     );
   } catch (error) {
     try {
-      await rm(appRoot, { recursive: true, force: true });
-      await rename(backupApp, appRoot);
+      if (hadCurrentApp) {
+        await rm(appRoot, { recursive: true, force: true });
+        await copyDirectoryContents(backupApp, appRoot);
+      }
       if (previousRelease) await writeFile(releaseFile, previousRelease);
       else await rm(releaseFile, { force: true });
     } catch (rollbackError) {
@@ -194,7 +227,12 @@ async function swapApp(stagedApp, version, currentVersion) {
 export async function applyVerifiedWebUpdate(payload) {
   const currentVersion = await readCurrentVersion();
   const expectedVersion = safeVersion(payload.release_version || payload.releaseVersion);
-  if (expectedVersion === currentVersion) return { status: 'skipped', version: currentVersion, previousVersion: currentVersion };
+  // Reapply the same release when an interrupted Windows bind-mount update
+  // left nginx without an index.html. Healthy installations still skip an
+  // already-installed version as before.
+  if (expectedVersion === currentVersion && await hasAppShell()) {
+    return { status: 'skipped', version: currentVersion, previousVersion: currentVersion };
+  }
   if (currentVersion !== '0.0.0' && compareVersionNumbers(expectedVersion, currentVersion) === -1) {
     throw new Error(`The requested release ${expectedVersion} is older than the installed release ${currentVersion}.`);
   }
