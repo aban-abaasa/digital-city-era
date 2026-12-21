@@ -7,7 +7,7 @@
 // ===================================================
 
 import React, { useEffect, useRef, useState } from 'react';
-import { FiPrinter, FiMail, FiDownload, FiX, FiMessageSquare, FiShare2, FiCopy, FiChevronDown } from 'react-icons/fi';
+import { FiPrinter, FiMail, FiDownload, FiX, FiMessageSquare, FiShare2, FiCopy, FiChevronDown, FiImage, FiFileText } from 'react-icons/fi';
 import { QRCodeCanvas } from 'qrcode.react';
 import { toast } from 'react-toastify';
 import transactionService, { normalizeTransactionItems } from '../services/transactionService';
@@ -64,6 +64,7 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
   // id fold away, except on an invoice where the QR is how the job is tracked.
   const [shareOpen, setShareOpen] = useState(false);
   const [includeQr, setIncludeQr] = useState(Boolean(branding?.receiptIncludeQr));
+  const [sharingFormat, setSharingFormat] = useState(null);
   const printLock = useRef(false);
   const paperRef = useRef(null);
   const [isPrinting, setIsPrinting] = useState(false);
@@ -74,7 +75,7 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
   }, [branding?.receiptIncludeQr]);
   const items = normalizeTransactionItems(receiptData?.receipt?.items);
   const taxLabel = getTaxTreatmentLabel(items, receiptData?.taxIncluded ?? receiptData?.receipt?.taxIncluded ?? true);
-  const canNativeShare = Boolean(receiptData?.id && navigator.share);
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const formatCurrency = (amount) => {
     return new Intl.NumberFormat('en-UG', {
@@ -241,6 +242,9 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
   // EMAIL RECEIPT
   // ===================================================
   const handleEmail = () => {
+    if (typeof handleShareFile === 'function') {
+      return handleShareFile('pdf', 'email');
+    }
     const subject = `${docLabel} ${receiptData.receiptNumber} - ${storeName}`;
     const body = `
 Thank you for shopping at ${storeName}! 🇺🇬
@@ -274,6 +278,9 @@ Visit us again at ${storeName}
   // SMS RECEIPT
   // ===================================================
   const handleSMS = () => {
+    if (typeof handleShareFile === 'function') {
+      return handleShareFile('image', 'sms');
+    }
     const smsText = `${storeName} 🇺🇬\n${docLabel}: ${receiptData.receiptNumber}\nTotal: ${formatCurrency(receiptData.receipt.total)}${isInvoice ? `\nBalance Due: ${formatCurrency(receiptData.balanceDue)}` : ''}\nDate: ${new Date(receiptData.timestamp).toLocaleDateString('en-UG')}\nWebale nyo!`;
     
     // For mobile devices
@@ -287,9 +294,160 @@ Visit us again at ${storeName}
   };
 
   // ===================================================
+  // SHARE RECEIPT FILES
+  // ===================================================
+  const getReceiptSaleData = () => ({
+    id: receiptData.id,
+    saleNumber: receiptData.receiptNumber,
+    transactionId: receiptData.transactionId,
+    websiteUrl: receiptQrValue,
+    includeQr,
+    companyInfo: {
+      name: storeName,
+      address: branding?.address || '',
+      phone: branding?.phone || '',
+      email: branding?.email || '',
+      website: branding?.website || '',
+      logoUrl: branding?.logoUrl || null,
+    },
+    createdAt: receiptData.timestamp,
+    items: items.map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      price: item.selling_price || item.price || 0
+    })),
+    subtotal: receiptData.receipt.subtotal,
+    tax: receiptData.receipt.tax,
+    taxLabel,
+    total: receiptData.receipt.total,
+    paymentMethod: paymentLabel || 'Not recorded',
+    cashier: receiptData.receipt.cashier,
+    paymentStatus: receiptData.paymentStatus,
+    amountPaid: receiptData.amountPaid,
+    balanceDue: receiptData.balanceDue,
+    dueDate: receiptData.dueDate,
+    jobStatus: receiptData.jobStatus
+  });
+
+  const safeReceiptNumber = String(receiptData.receiptNumber || 'receipt').replace(/[^a-z0-9_-]+/gi, '-');
+
+  const getShareSummary = () => (
+    `${storeName} — ${docLabel} ${receiptData.receiptNumber}\n` +
+    `Total: ${formatCurrency(receiptData.receipt.total)}` +
+    (isInvoice ? `\nBalance due: ${formatCurrency(receiptData.balanceDue)}` : '') +
+    '\nReceipt attached.'
+  );
+
+  const makeShareFile = (blob, filename, type) => (
+    typeof File === 'function' ? new File([blob], filename, { type }) : null
+  );
+
+  const createReceiptShareFile = async (format) => {
+    if (format === 'pdf') {
+      const doc = await receiptGeneratorService.generatePDFReceipt(getReceiptSaleData());
+      const blob = doc.output('blob');
+      const filename = `${docLabel.replace(/\s+/g, '_')}_${safeReceiptNumber}.pdf`;
+      return {
+        blob,
+        file: makeShareFile(blob, filename, 'application/pdf'),
+        filename,
+        label: 'PDF'
+      };
+    }
+
+    if (!paperRef.current) throw new Error('The receipt is not ready to share as an image.');
+    const html2canvasModule = await import('html2canvas');
+    const html2canvas = html2canvasModule.default || html2canvasModule;
+    const canvas = await html2canvas(paperRef.current, {
+      backgroundColor: '#fbfaf6',
+      scale: Math.min(window.devicePixelRatio || 1, 2),
+      useCORS: true,
+      allowTaint: false,
+      logging: false
+    });
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((imageBlob) => {
+        if (imageBlob) resolve(imageBlob);
+        else reject(new Error('Could not create a receipt image.'));
+      }, 'image/png');
+    });
+    const filename = `${docLabel.replace(/\s+/g, '_')}_${safeReceiptNumber}.png`;
+    return {
+      blob,
+      file: makeShareFile(blob, filename, 'image/png'),
+      filename,
+      label: 'image'
+    };
+  };
+
+  const downloadShareFile = ({ blob, filename }) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const openFallbackChannel = (channel) => {
+    const summary = getShareSummary();
+    if (channel === 'whatsapp') {
+      window.open(`https://wa.me/?text=${encodeURIComponent(summary)}`, '_blank', 'noopener,noreferrer');
+      return 'WhatsApp opened. Attach the downloaded receipt file.';
+    }
+    if (channel === 'email') {
+      window.location.href = `mailto:?subject=${encodeURIComponent(`${docLabel} ${receiptData.receiptNumber} - ${storeName}`)}&body=${encodeURIComponent(`${summary}\n\nPlease attach the downloaded receipt file.`)}`;
+      return 'Email opened. Attach the downloaded receipt file.';
+    }
+    if (channel === 'sms') {
+      window.location.href = `sms:?body=${encodeURIComponent(`${summary}\nPlease attach the downloaded receipt image.`)}`;
+      return 'Messaging opened. Attach the downloaded receipt image.';
+    }
+    return `Receipt ${docLabel.toLowerCase()} downloaded.`;
+  };
+
+  const handleShareFile = async (format = 'pdf', channel = 'share') => {
+    if (sharingFormat) return;
+    setSharingFormat(format);
+    try {
+      const shareFile = await createReceiptShareFile(format);
+      const canShareFile = canNativeShare && shareFile.file &&
+        (!navigator.canShare || navigator.canShare({ files: [shareFile.file] }));
+
+      if (canShareFile) {
+        try {
+          await navigator.share({
+            title: `${docLabel} ${receiptData.receiptNumber}`,
+            text: getShareSummary(),
+            files: [shareFile.file]
+          });
+          return;
+        } catch (shareError) {
+          if (shareError?.name === 'AbortError') return;
+          console.warn('Native file sharing was unavailable; using the download fallback.', shareError);
+        }
+      }
+
+      downloadShareFile(shareFile);
+      toast.info(openFallbackChannel(channel));
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      console.error(`Receipt ${format} share error:`, error);
+      toast.error(error.message || `Failed to share receipt as ${format}`);
+    } finally {
+      setSharingFormat(null);
+    }
+  };
+
+  // ===================================================
   // SHARE VIA WHATSAPP
   // ===================================================
   const handleWhatsApp = () => {
+    if (typeof handleShareFile === 'function') {
+      return handleShareFile('pdf', 'whatsapp');
+    }
     const whatsappText = `🇺🇬 *${storeName.toUpperCase()} - ${docLabel.toUpperCase()}*\n\n📄 *${docLabel}:* ${receiptData.receiptNumber}\n📅 *Date:* ${new Date(receiptData.timestamp).toLocaleDateString('en-UG')}\n⏰ *Time:* ${new Date(receiptData.timestamp).toLocaleTimeString('en-UG')}\n\n*ITEMS:*\n${items.map(item =>
       `• ${item.name} x${item.quantity} - ${formatCurrency(item.quantity * (item.selling_price || item.price))}`
     ).join('\n')}\n\n💰 *Subtotal:* ${formatCurrency(receiptData.receipt.subtotal)}\n📊 *${taxLabel}:* ${formatCurrency(receiptData.receipt.tax)}\n✅ *Total:* ${formatCurrency(receiptData.receipt.total)}${paymentLabel ? `\n\n💳 *Payment:* ${paymentLabel}` : ''}${isInvoice ? `\n⚠️ *Balance Due:* ${formatCurrency(receiptData.balanceDue)}` : ''}\n\n*Webale nyo!* 🙏\nThank you for shopping with us!`;
@@ -349,6 +507,9 @@ ${branding?.publicWebsiteUrl || ''}
   // NATIVE SHARE SHEET
   // ===================================================
   const handleNativeShare = async () => {
+    if (typeof handleShareFile === 'function') {
+      return handleShareFile('pdf', 'share');
+    }
     try {
       await navigator.share({
         title: `${docLabel} ${receiptData.receiptNumber}`,
@@ -361,11 +522,7 @@ ${branding?.publicWebsiteUrl || ''}
   };
 
   const handleShare = () => {
-    if (canNativeShare) {
-      handleNativeShare();
-      return;
-    }
-    handleWhatsApp();
+    handleShareFile('pdf', 'share');
   };
 
   return (
@@ -497,22 +654,30 @@ ${branding?.publicWebsiteUrl || ''}
           </label>
 
           {shareOpen && (
-            <div id="receipt-share-options" className={`grid gap-1.5 px-3 pb-2.5 sm:px-5 ${canNativeShare ? 'grid-cols-5' : 'grid-cols-4'}`}>
+            <div id="receipt-share-options" className="grid grid-cols-2 gap-1.5 px-3 pb-2.5 sm:grid-cols-6 sm:px-5">
               <button onClick={() => { handleWhatsApp(); setShareOpen(false); }} className={SHARE_TILE}>
                 <FiShare2 className="h-4 w-4 text-[#42734c]" />
-                <span>WhatsApp</span>
+                <span>WhatsApp PDF</span>
               </button>
               <button onClick={() => { handleEmail(); setShareOpen(false); }} className={SHARE_TILE}>
                 <FiMail className="h-4 w-4 text-[#9b493e]" />
-                <span>Email</span>
+                <span>Email PDF</span>
               </button>
               <button onClick={() => { handleSMS(); setShareOpen(false); }} className={SHARE_TILE}>
                 <FiMessageSquare className="h-4 w-4 text-[#ad7920]" />
-                <span>SMS</span>
+                <span>SMS image</span>
+              </button>
+              <button onClick={() => { handleShareFile('pdf', 'share'); setShareOpen(false); }} className={SHARE_TILE}>
+                <FiFileText className="h-4 w-4 text-[#454d83]" />
+                <span>Share PDF</span>
+              </button>
+              <button onClick={() => { handleShareFile('image', 'share'); setShareOpen(false); }} className={SHARE_TILE}>
+                <FiImage className="h-4 w-4 text-[#7d5a3b]" />
+                <span>Share image</span>
               </button>
               <button onClick={() => { handleCopyText(); setShareOpen(false); }} className={SHARE_TILE}>
                 <FiCopy className="h-4 w-4 text-[#56615f]" />
-                <span>Copy</span>
+                <span>Copy text</span>
               </button>
               {canNativeShare && (
                 <button onClick={() => { handleNativeShare(); setShareOpen(false); }} className={SHARE_TILE}>
