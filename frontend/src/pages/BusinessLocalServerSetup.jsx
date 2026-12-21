@@ -33,6 +33,12 @@ const installerDownloads = [
   },
 ];
 
+const updateBridgeDownload = {
+  href: '/downloads/business-local-server-updater.zip',
+  title: 'Repair an existing local server',
+  description: 'One-time updater for older or damaged server installations',
+};
+
 const BusinessLocalServerSetup = () => {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
@@ -342,6 +348,29 @@ const BusinessLocalServerSetup = () => {
               <li>Node.js 20+</li>
               <li>Git</li>
             </ul>
+          </div>
+        </section>
+
+        <section className="bls-card">
+          <div className="bls-card-head">
+            <div>
+              <h2>Repair an existing server</h2>
+              <p>If a server already installed cannot be reached, download the bridge and run it directly on that server computer.</p>
+            </div>
+          </div>
+          <div className="bls-body">
+            <a
+              href={updateBridgeDownload.href}
+              download
+              className="bls-btn bls-download-option"
+            >
+              <FiRefreshCw aria-hidden="true" />
+              <span>
+                <strong>{updateBridgeDownload.title}</strong>
+                <small>{updateBridgeDownload.description}</small>
+                <small>Download updater ZIP</small>
+              </span>
+            </a>
           </div>
         </section>
 
