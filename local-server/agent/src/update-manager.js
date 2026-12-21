@@ -28,14 +28,19 @@ function safeVersion(value) {
 
 function compareVersionNumbers(left, right) {
   const parse = (value) => {
-    const match = String(value).match(/^(\d+)\.(\d+)\.(\d+)/);
-    return match ? match.slice(1).map(Number) : null;
+    const parts = String(value).split('.');
+    return parts.length >= 1 && parts.every((part) => /^\d+$/.test(part))
+      ? parts.map(Number)
+      : null;
   };
   const a = parse(left);
   const b = parse(right);
   if (!a || !b) return null;
-  for (let index = 0; index < 3; index += 1) {
-    if (a[index] !== b[index]) return a[index] > b[index] ? 1 : -1;
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index += 1) {
+    const leftPart = a[index] || 0;
+    const rightPart = b[index] || 0;
+    if (leftPart !== rightPart) return leftPart > rightPart ? 1 : -1;
   }
   return 0;
 }
