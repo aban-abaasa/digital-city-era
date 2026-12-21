@@ -137,6 +137,9 @@ function validateManifest(manifest, manifestUrl, expectedHash) {
     if (totalBytes > maxTotalBytes) throw new Error('The local server update is larger than the safe total limit.');
     return { path, size, sha256: checksum, url: new URL(path, baseUrl).toString() };
   });
+  if (!files.some((file) => file.path === 'index.html')) {
+    throw new Error('The local server update does not contain the required app index.html.');
+  }
   return { version, files };
 }
 
@@ -165,14 +168,18 @@ async function removeOldBackups() {
   }
 }
 
-async function copyDirectoryContents(source, destination) {
+async function copyDirectoryContents(source, destination, options = {}) {
   await mkdir(destination, { recursive: true });
-  const entries = await readdir(source, { withFileTypes: true });
+  const entries = (await readdir(source, { withFileTypes: true }))
+    .sort((left, right) => {
+      if (!options.indexLast) return 0;
+      return Number(left.name === 'index.html') - Number(right.name === 'index.html');
+    });
   for (const entry of entries) {
     const sourcePath = join(source, entry.name);
     const destinationPath = join(destination, entry.name);
     if (entry.isDirectory()) {
-      await copyDirectoryContents(sourcePath, destinationPath);
+      await copyDirectoryContents(sourcePath, destinationPath, options);
     } else {
       await cp(sourcePath, destinationPath, { force: true });
     }
@@ -198,7 +205,10 @@ async function swapApp(stagedApp, version, currentVersion) {
     // every SPA route returning 500. Keep a copy for rollback, then copy the
     // verified release contents into the existing mount.
     if (hadCurrentApp) await copyDirectoryContents(appRoot, backupApp);
-    await copyDirectoryContents(stagedApp, appRoot);
+    // Keep the current index serving the old, complete app until every new
+    // asset is in the live bind mount. Publishing index.html last prevents a
+    // browser from seeing a new shell whose hashed assets are not ready yet.
+    await copyDirectoryContents(stagedApp, appRoot, { indexLast: true });
     await readFile(join(appRoot, 'index.html'));
     await writeFile(
       releaseFile,
@@ -208,8 +218,7 @@ async function swapApp(stagedApp, version, currentVersion) {
   } catch (error) {
     try {
       if (hadCurrentApp) {
-        await rm(appRoot, { recursive: true, force: true });
-        await copyDirectoryContents(backupApp, appRoot);
+        await copyDirectoryContents(backupApp, appRoot, { indexLast: true });
       }
       if (previousRelease) await writeFile(releaseFile, previousRelease);
       else await rm(releaseFile, { force: true });

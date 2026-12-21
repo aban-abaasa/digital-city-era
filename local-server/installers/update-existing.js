@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
@@ -31,6 +31,20 @@ function removeIfPresent(path) {
   if (existsSync(path)) rmSync(path, { recursive: true, force: true });
 }
 
+function copyDirectoryContents(source, destination, { indexLast = false } = {}) {
+  mkdirSync(destination, { recursive: true });
+  const entries = readdirSync(source, { withFileTypes: true }).sort((left, right) => {
+    if (!indexLast) return 0;
+    return Number(left.name === 'index.html') - Number(right.name === 'index.html');
+  });
+  for (const entry of entries) {
+    const sourcePath = join(source, entry.name);
+    const destinationPath = join(destination, entry.name);
+    if (entry.isDirectory()) copyDirectoryContents(sourcePath, destinationPath, { indexLast });
+    else cpSync(sourcePath, destinationPath, { force: true });
+  }
+}
+
 async function main() {
   required(join(packageRoot, 'agent', 'src', 'index.js'), 'the new sync agent');
   required(join(packageRoot, 'agent', 'docker-compose.override.yml'), 'the new Compose update mount');
@@ -50,7 +64,7 @@ async function main() {
   required(join(targetRoot, 'local-server', 'web'), 'the existing local web directory');
   required(join(targetRoot, 'local-server', 'agent'), 'the existing sync agent');
 
-  const confirmation = await ask('This updates the app shell and sync agent, reapplies the local sync schema, keeps Docker data volumes, and creates a rollback copy. Type UPDATE to continue');
+  const confirmation = await ask('This safely updates the app shell and sync agent without stopping the local web app, reapplies the local sync schema, keeps Docker data volumes, and creates a rollback copy. Type UPDATE to continue');
   if (confirmation !== 'UPDATE') fail('Update cancelled.');
 
   const release = JSON.parse(readFileSync(join(packageRoot, 'release.json'), 'utf8'));
@@ -91,18 +105,17 @@ async function main() {
   cpSync(join(packageRoot, 'web', 'app'), stagedApp, { recursive: true, force: true });
 
   let appPromoted = false;
-  let appReplaced = false;
   let agentMoved = false;
   let composeMoved = false;
   let releaseMoved = false;
   let releaseWritten = false;
   let metadataWriteStarted = false;
   try {
-    console.log('\nStopping only the local app and sync agent...');
-    runCompose(targetRoot, composeFiles, ['stop', 'business-local-app', 'business-local-sync-agent']);
+    console.log('\nPausing only the cloud sync agent; the local web app stays running...');
+    runCompose(targetRoot, composeFiles, ['stop', 'business-local-sync-agent']);
 
     if (existsSync(appRoot)) {
-      cpSync(appRoot, backupApp, { recursive: true, force: true });
+      copyDirectoryContents(appRoot, backupApp);
       appPromoted = true;
     }
     renameSync(installedAgent, backupAgent);
@@ -115,11 +128,11 @@ async function main() {
     }
     if (hadMetadataFile) cpSync(metadataFile, backupMetadataFile, { force: true });
 
-    removeIfPresent(appRoot);
-    mkdirSync(appRoot, { recursive: true });
-    cpSync(stagedApp, appRoot, { recursive: true, force: true });
+    // Keep nginx attached to the existing app directory. Copy every asset
+    // first and publish index.html last, so the running local web app never
+    // points at a half-written release.
+    copyDirectoryContents(stagedApp, appRoot, { indexLast: true });
     if (!existsSync(join(appRoot, 'index.html'))) throw new Error('The new app shell did not contain index.html.');
-    appReplaced = true;
     cpSync(join(packageRoot, 'agent'), installedAgent, { recursive: true, force: true });
     cpSync(join(packageRoot, 'agent', 'docker-compose.override.yml'), composeOverride, { force: true });
     console.log('\nRepairing the complete local sync schema (including product deletion and cash sales)...');
@@ -136,17 +149,15 @@ async function main() {
       'utf8'
     );
 
-    console.log('\nStarting the updated app and sync agent...');
-    runCompose(targetRoot, composeFiles, ['up', '-d', '--build', 'business-local-sync-agent', 'business-local-app']);
+    console.log('\nStarting the updated sync agent; the local web app was never stopped...');
+    runCompose(targetRoot, composeFiles, ['up', '-d', '--build', 'business-local-sync-agent']);
     console.log(`\nSafe update bridge complete. App release: ${release.version}`);
     console.log('Your local database, receipts, staff accounts, Docker volumes, and runtime configuration were not replaced.');
   } catch (error) {
     console.error(`\nUpdate failed: ${error.message}`);
-    try { runCompose(targetRoot, composeFiles, ['stop', 'business-local-app', 'business-local-sync-agent']); } catch { /* best effort before rollback */ }
-    if (appReplaced) removeIfPresent(appRoot);
+    try { runCompose(targetRoot, composeFiles, ['stop', 'business-local-sync-agent']); } catch { /* best effort before rollback */ }
     if (appPromoted && existsSync(backupApp)) {
-      removeIfPresent(appRoot);
-      cpSync(backupApp, appRoot, { recursive: true, force: true });
+      copyDirectoryContents(backupApp, appRoot, { indexLast: true });
     }
     if (agentMoved) removeIfPresent(installedAgent);
     if (agentMoved && existsSync(backupAgent)) renameSync(backupAgent, installedAgent);
@@ -156,7 +167,7 @@ async function main() {
     if (releaseMoved && existsSync(backupReleaseFile)) renameSync(backupReleaseFile, releaseFile);
     if (metadataWriteStarted) removeIfPresent(metadataFile);
     if (hadMetadataFile && existsSync(backupMetadataFile)) cpSync(backupMetadataFile, metadataFile, { force: true });
-    try { runCompose(targetRoot, composeFiles, ['up', '-d', '--build', 'business-local-sync-agent', 'business-local-app']); } catch (restartError) {
+    try { runCompose(targetRoot, composeFiles, ['up', '-d', '--build', 'business-local-sync-agent']); } catch (restartError) {
       console.error(`Automatic rollback restored files but the old services did not restart: ${restartError.message}`);
     }
     throw new Error('The previous app and configuration were restored. The database volume was not replaced; any completed idempotent schema repair remains in place.');

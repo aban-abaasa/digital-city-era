@@ -222,10 +222,11 @@ cannot ask the host to replace the database.
 Installations created by a ZIP that predates this update agent need a one-time
 bootstrap: download `business-local-server-updater.zip` from the Admin page,
 extract it, and run `local-server-updater/installers/update-existing-windows.cmd`
-on the existing host. It stops only the app and sync agent, creates a rollback
-copy, installs the updater-capable agent and app shell, reapplies the complete
-local sync schema (including product deletion and cash sales), and starts the
-same services again. If that bridge fails, it restores the previous app and
+on the existing host. It pauses only the cloud sync agent; the local web app
+and nginx service stay running. It creates a rollback copy, installs the
+updater-capable agent and app shell, copies verified assets before publishing
+the new index, reapplies the complete local sync schema (including product
+deletion and cash sales), and starts the sync agent again. If that bridge fails, it restores the previous app and
 agent without replacing the database volume.
 After this one supervised step, future owner clicks update the server without
 another reinstall. Never use `docker compose down -v`; that can delete local
