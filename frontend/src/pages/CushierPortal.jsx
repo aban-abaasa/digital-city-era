@@ -107,6 +107,9 @@ const CashierPortal = () => {
   const posDraftHydratedRef = useRef(false);
   const posDraftWriteRef = useRef(0);
   const [posRefreshing, setPosRefreshing] = useState(false);
+  const [cashReceived, setCashReceived] = useState('');
+  const [jobStatus, setJobStatus] = useState('pending');
+  const [billLater, setBillLater] = useState(false);
   useBackLayer(paymentModal, () => setPaymentModal(false));
   const [showMobileCartPage, setShowMobileCartPage] = useState(false);
   // Let a cashier focus either the catalogue/scanner or the customer basket
@@ -188,12 +191,9 @@ const CashierPortal = () => {
   const [paymentResult, setPaymentResult] = useState(null);
   
   // 💰 CASH HANDLING - Track cash received and change
-  const [cashReceived, setCashReceived] = useState('');
 
   // 🧺 SERVICE SALES (e.g. laundry) - job-status ticket + bill-later/invoice
   // support. Reset with the cart via clearTransaction/removeItemFromTransaction.
-  const [jobStatus, setJobStatus] = useState('pending');
-  const [billLater, setBillLater] = useState(false);
   // Cash sales recorded while offline, queued in posOfflineQueue's IndexedDB
   // (or the local-server queue) and not yet synced — see processPayment.
   const [pendingSalesCount, setPendingSalesCount] = useState(0);

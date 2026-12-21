@@ -212,6 +212,9 @@ const stripInventoryFieldsFromProduct = (product = {}) => {
   return databaseProduct;
 };
 
+const isDuplicateKeyError = (error) => error?.code === '23505'
+  || /duplicate key value|unique constraint|already exists/i.test(error?.message || '');
+
 async function syncAdminProduct(record) {
   const { product, inventory, imageFile, batch } = record.payload;
   const productForDatabase = stripInventoryFieldsFromProduct(product);
@@ -432,17 +435,29 @@ export async function syncPortalOfflineMutations() {
         }));
       } catch (error) {
         const classification = classifySupabaseError(error);
+        const duplicateCreate = record.kind === 'admin-product-create' && isDuplicateKeyError(error);
         const updated = {
           ...record,
           attempts: (record.attempts || 0) + 1,
           attemptCount: (record.attemptCount || record.attempts || 0) + 1,
           lastError: error?.message || 'Sync failed',
           errorReason: error?.message || 'Sync failed',
-          status: classification === RESILIENCE_CLASSIFICATION.RESTRICTED_OR_DENIED ? 'blocked' : 'pending'
+          // A product create that conflicts with the store barcode already
+          // exists on the server. Retrying cannot make that insert succeed;
+          // preserve it for inspection, but do not hold up the queue forever.
+          status: duplicateCreate || classification === RESILIENCE_CLASSIFICATION.RESTRICTED_OR_DENIED
+            ? 'blocked'
+            : 'pending'
         };
         await updateMutation(updated);
-        console.warn(`[Portal offline sync] ${record.kind} remains queued:`, updated.lastError);
-        if (record.kind === 'admin-product-create' || record.kind === 'admin-product-update') blockedAdminProducts = true;
+        if (duplicateCreate) {
+          console.warn('[Portal offline sync] product create blocked because its barcode already exists:', updated.lastError);
+        } else {
+          console.warn(`[Portal offline sync] ${record.kind} remains queued:`, updated.lastError);
+        }
+        if (record.kind === 'admin-product-create' || record.kind === 'admin-product-update') {
+          blockedAdminProducts = updated.status === 'pending';
+        }
         if (isNetworkFailure(error) || updated.status === 'pending') break;
       }
     }
