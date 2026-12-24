@@ -257,7 +257,7 @@ const ReceiptModal = ({ isOpen, onClose, saleData, initialTab = 'preview' }) => 
                       <span>💰 Subtotal:</span>
                       <span>{formatCurrency(receiptData.subtotal)}</span>
                     </div>
-                    {receiptData.tax > 0 && (
+                    {saleData.vatEnabled === true && receiptData.tax > 0 && (
                       <div className="flex justify-between">
                         <span>📊 VAT (18%):</span>
                         <span>{formatCurrency(receiptData.tax)}</span>

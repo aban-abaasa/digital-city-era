@@ -106,6 +106,16 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
   // Self-checkout and delivery sales store only the payment_method id, so read
   // the display name first and fall back to the id (as the PDF download does).
   const paymentOf = (item) => (localReceiptsOnly ? item.paymentMethod : item.payment_provider || item.payment_method);
+  const paymentFamilyOf = (item) => {
+    const value = [item?.paymentMethod, item?.payment_provider, item?.payment_method]
+      .filter(Boolean).join(' ').toLowerCase();
+    if (value.includes('cash') || value.includes('cod')) return 'cash';
+    if (value.includes('mtn') || value.includes('momo') || value.includes('mobile money')) return 'momo';
+    if (value.includes('airtel')) return 'airtel';
+    if (value.includes('card') || value.includes('visa') || value.includes('mastercard')) return 'card';
+    if (value.includes('icanera') || value.includes('ican wallet') || value.includes('ican_wallet')) return 'icanera_wallet';
+    return 'other';
+  };
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [collectingFor, setCollectingFor] = useState(null); // transaction being paid off
   useBackLayer(!!collectingFor, () => setCollectingFor(null));
@@ -592,14 +602,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
     // Payment method filter
     if (paymentFilter !== 'all') {
       filtered = filtered.filter(t => {
-        const method = String(t.payment_method || '').toLowerCase();
-        const provider = String(t.payment_provider || '').toLowerCase();
-        if (paymentFilter === 'cash') return method === 'cash' || provider === 'cash';
-        if (paymentFilter === 'icanera_wallet') {
-          return method === 'icanera_wallet' || method === 'ican_wallet' ||
-            provider.includes('icanera') || provider.includes('ican wallet');
-        }
-        return method === paymentFilter;
+        return paymentFamilyOf(t) === paymentFilter;
       });
     }
 
@@ -710,7 +713,7 @@ const TransactionHistory = ({ cashierId = null, supermarketId = null, managerId 
           price: Number(line.selling_price || line.price || line.unit_price) || 0
         })),
         subtotal: isLocal ? receipt.subtotal : receipt.subtotal,
-        tax: isLocal ? receipt.tax : receipt.tax_amount,
+        tax: 0,
         total: isLocal ? receipt.total : receipt.total_amount,
         paymentMethod: formatPaymentMethod(isLocal ? receipt.paymentMethod : receipt.payment_provider || receipt.payment_method) || 'Not recorded',
         cashier: isLocal ? receipt.cashier : receipt.cashier_name,
@@ -744,7 +747,6 @@ SUMMARY
 -------
 Total Transactions: ${dailyReport.total_transactions}
 Total Sales: ${formatCurrency(dailyReport.total_sales_ugx)}
-Total Tax Collected: ${formatCurrency(dailyReport.total_tax_collected)}
 Average Basket: ${formatCurrency(dailyReport.average_basket_size)}
 
 PAYMENT METHODS
@@ -811,7 +813,6 @@ ${branding?.publicWebsiteUrl || ''}
           <tr><th>Metric</th><th>Value</th></tr>
           <tr><td>Total Transactions</td><td>${dailyReport.total_transactions}</td></tr>
           <tr><td>Total Sales</td><td>${formatCurrency(dailyReport.total_sales_ugx)}</td></tr>
-          <tr><td>Total Tax Collected</td><td>${formatCurrency(dailyReport.total_tax_collected)}</td></tr>
           <tr><td>Average Basket Size</td><td>${formatCurrency(dailyReport.average_basket_size)}</td></tr>
           <tr><td>Total Items Sold</td><td>${dailyReport.total_items_sold}</td></tr>
         </table>
@@ -916,9 +917,9 @@ ${branding?.publicWebsiteUrl || ''}
 
       {/* Daily Report Insights - Stacked for Mobile */}
       {dailyReport && !classicLayout && (
-        <div className={`grid gap-3 md:gap-4 ${isMobile ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-3'}`}>
+        <div className={`grid gap-3 md:gap-4 ${isMobile ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'}`}>
           {/* Tax Collected */}
-          <div className="bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-lg md:rounded-xl p-3 md:p-4 text-white shadow-md">
+          <div className="hidden bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-lg md:rounded-xl p-3 md:p-4 text-white shadow-md">
             <p className={`opacity-80 ${isMobile ? 'text-xs' : 'text-sm'}`}>💰 Tax Collected</p>
             <p className={`font-bold ${isMobile ? 'text-lg' : 'text-2xl'}`}>{formatCurrency(dailyReport.total_tax_collected || 0)}</p>
             <p className={`opacity-60 mt-1 ${isMobile ? 'text-xs' : 'text-xs'}`}>18% VAT</p>
@@ -927,7 +928,26 @@ ${branding?.publicWebsiteUrl || ''}
           {/* Payment Methods Summary */}
           <div className="bg-gradient-to-br from-cyan-500 to-cyan-600 rounded-lg md:rounded-xl p-3 md:p-4 text-white shadow-md">
             <p className={`opacity-80 ${isMobile ? 'text-xs' : 'text-sm'}`}>📊 Payment Methods</p>
-            <div className={`${isMobile ? 'text-xs' : 'text-sm'} mt-2 space-y-1`}>
+            <div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:text-sm">
+              {[
+                { filter: 'cash', label: 'Cash (UGX)', count: dailyReport.cash_transactions, amount: dailyReport.cash_amount },
+                { filter: 'momo', label: 'MTN Money', count: dailyReport.momo_transactions, amount: dailyReport.momo_amount },
+                { filter: 'airtel', label: 'Airtel Money', count: dailyReport.airtel_transactions, amount: dailyReport.airtel_amount },
+                { filter: 'card', label: 'Card', count: dailyReport.card_transactions, amount: dailyReport.card_amount },
+              ].map((method) => (
+                <button
+                  key={method.filter}
+                  type="button"
+                  onClick={() => setPaymentFilter(method.filter)}
+                  aria-pressed={paymentFilter === method.filter}
+                  className={`rounded-lg px-2 py-1.5 text-left transition-colors ${paymentFilter === method.filter ? 'bg-white/30 ring-2 ring-white' : 'bg-black/10 hover:bg-white/20'}`}
+                >
+                  <span className="block font-semibold">{method.label}</span>
+                  <span className="block opacity-90">{method.count || 0} · {formatCurrency(method.amount || 0)}</span>
+                </button>
+              ))}
+            </div>
+            <div className={`${isMobile ? 'text-xs' : 'text-sm'} mt-2 hidden space-y-1`}>
               {dailyReport.cash_transactions > 0 && <p>💵 Cash: {dailyReport.cash_transactions}</p>}
               {dailyReport.momo_transactions > 0 && <p>📱 MTN: {dailyReport.momo_transactions}</p>}
               {dailyReport.airtel_transactions > 0 && <p>📱 Airtel: {dailyReport.airtel_transactions}</p>}

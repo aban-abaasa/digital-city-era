@@ -15,7 +15,6 @@ import receiptGeneratorService from '../services/receiptGeneratorService';
 import useSupermarketBranding from '../hooks/useSupermarketBranding';
 import { supabaseConfig } from '../services/supabase';
 import { formatPaymentMethod } from '../utils/paymentMethod';
-import { getTaxTreatmentLabel } from '../utils/taxPricing';
 import './Receipt.css';
 import receiptPrintCss from './Receipt.css?inline';
 import { useBackLayer } from '../hooks/useBackLayer';
@@ -77,7 +76,9 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
   const [openSections, setOpenSections] = useState({ items: true });
   const toggleSection = (key) => setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const items = normalizeTransactionItems(receiptData?.receipt?.items);
-  const taxLabel = getTaxTreatmentLabel(items, receiptData?.taxIncluded ?? receiptData?.receipt?.taxIncluded ?? true);
+  // Tax is intentionally omitted from receipts. VAT remains a separate admin
+  // setting, but this receipt view no longer carries a tax line.
+  const taxLabel = '';
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const formatCurrency = (amount) => {
@@ -221,8 +222,7 @@ const Receipt = ({ transaction, receiptData, onClose, supermarketBranding, compa
           price: item.selling_price || item.price || 0
         })),
         subtotal: receiptData.receipt.subtotal,
-        tax: receiptData.receipt.tax,
-        taxLabel,
+        tax: 0,
         total: receiptData.receipt.total,
         // The PDF service falls back to 'cash' for a missing method, which
         // would mislabel a wallet sale; say so honestly instead.
@@ -263,7 +263,6 @@ ${items.map(item =>
 ).join('\n')}
 
 Subtotal: ${formatCurrency(receiptData.receipt.subtotal)}
-${taxLabel}: ${formatCurrency(receiptData.receipt.tax)}
 Total: ${formatCurrency(receiptData.receipt.total)}
 
 ${paymentLabel ? `Payment Method: ${paymentLabel}` : ''}
@@ -321,8 +320,7 @@ Visit us again at ${storeName}
       price: item.selling_price || item.price || 0
     })),
     subtotal: receiptData.receipt.subtotal,
-    tax: receiptData.receipt.tax,
-    taxLabel,
+    tax: 0,
     total: receiptData.receipt.total,
     paymentMethod: paymentLabel || 'Not recorded',
     cashier: receiptData.receipt.cashier,
@@ -452,6 +450,25 @@ Visit us again at ${storeName}
     if (typeof handleShareFile === 'function') {
       return handleShareFile('pdf', 'whatsapp');
     }
+    {
+      const whatsappText = [
+        `${storeName} - ${docLabel}`,
+        `Receipt: ${receiptData.receiptNumber}`,
+        `Date: ${new Date(receiptData.timestamp).toLocaleDateString('en-UG')}`,
+        '',
+        'ITEMS:',
+        ...items.map(item => `${item.name} x${item.quantity} - ${formatCurrency(item.quantity * (item.selling_price || item.price))}`),
+        '',
+        `Subtotal: ${formatCurrency(receiptData.receipt.subtotal)}`,
+        `Total: ${formatCurrency(receiptData.receipt.total)}`,
+        ...(paymentLabel ? [`Payment: ${paymentLabel}`] : []),
+        ...(isInvoice ? [`Balance Due: ${formatCurrency(receiptData.balanceDue)}`] : []),
+      ].join('\n');
+      const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
+      window.open(whatsappUrl, '_blank');
+      toast.success('Opening WhatsApp...');
+      return;
+    }
     const whatsappText = `🇺🇬 *${storeName.toUpperCase()} - ${docLabel.toUpperCase()}*\n\n📄 *${docLabel}:* ${receiptData.receiptNumber}\n📅 *Date:* ${new Date(receiptData.timestamp).toLocaleDateString('en-UG')}\n⏰ *Time:* ${new Date(receiptData.timestamp).toLocaleTimeString('en-UG')}\n\n*ITEMS:*\n${items.map(item =>
       `• ${item.name} x${item.quantity} - ${formatCurrency(item.quantity * (item.selling_price || item.price))}`
     ).join('\n')}\n\n💰 *Subtotal:* ${formatCurrency(receiptData.receipt.subtotal)}\n📊 *${taxLabel}:* ${formatCurrency(receiptData.receipt.tax)}\n✅ *Total:* ${formatCurrency(receiptData.receipt.total)}${paymentLabel ? `\n\n💳 *Payment:* ${paymentLabel}` : ''}${isInvoice ? `\n⚠️ *Balance Due:* ${formatCurrency(receiptData.balanceDue)}` : ''}\n\n*Webale nyo!* 🙏\nThank you for shopping with us!`;
@@ -485,7 +502,6 @@ ${items.map(item => {
 
 ────────────────────────────────
 Subtotal:        ${formatCurrency(receiptData.receipt.subtotal)}
-${taxLabel}:       ${formatCurrency(receiptData.receipt.tax)}
 ════════════════════════════════
 TOTAL:           ${formatCurrency(receiptData.receipt.total)}
 ════════════════════════════════
@@ -759,7 +775,7 @@ ${branding?.publicWebsiteUrl || ''}
                 <span className="rc-label">Subtotal:</span>
                 <span className="rc-value">{formatCurrency(receiptData.receipt.subtotal)}</span>
               </div>
-              <div className="rc-row">
+              <div className="hidden rc-row">
                 <span className="rc-label">{taxLabel}:</span>
                 <span className="rc-value">{formatCurrency(receiptData.receipt.tax)}</span>
               </div>

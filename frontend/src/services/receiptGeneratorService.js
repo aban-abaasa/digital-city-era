@@ -114,7 +114,9 @@ class ReceiptService {
       date: this.formatDateTime(saleData.createdAt || new Date()),
       items,
       subtotal: saleData.subtotal || 0,
-      tax: saleData.tax || 0,
+      // Do not carry stale VAT into a receipt unless the store explicitly
+      // enabled VAT for this sale.
+      tax: saleData.vatEnabled === true ? (saleData.tax || 0) : 0,
       taxLabel: saleData.taxLabel || getTaxTreatmentLabel(items, saleData.taxIncluded ?? true),
       discount: saleData.discount || 0,
       total: saleData.total || 0,

@@ -948,6 +948,7 @@ const CashierPortal = () => {
             name: source.full_name || source.name || 'Staff',
             email: source.email || identity.email || '',
             phone: source.phone || '',
+            sourceRole: String(identity.role || '').toLowerCase(),
             role: 'Cashier view',
             department: source.department || 'Front End Operations',
             avatar_url: source.avatar_url || null,
@@ -979,6 +980,7 @@ const CashierPortal = () => {
           local_staff_id: localStaff.id,
           supermarket_id: supabaseConfig.businessType === 'supermarket' ? supabaseConfig.businessId : null,
           businessType: null,
+          sourceRole: String(localStaff.localRole || localStaff.role || '').toLowerCase(),
           name: localStaff.name || localStaff.full_name || localStaff.username,
           phone: '',
           email: localStaff.username,
@@ -1066,6 +1068,7 @@ const CashierPortal = () => {
           id: cashierData.id,
           user_id: user.id, // Auth user ID for wallet operations
           supermarket_id: cashierData.supermarket_id,
+          sourceRole: String(cashierData.role || '').toLowerCase(),
           businessType,
           tax_included: storeTaxIncluded,
           vat_enabled: storeVatEnabled,
@@ -1360,8 +1363,12 @@ const CashierPortal = () => {
     setShowAvatarMenu(prev => !prev);
   };
 
+  const operatorRole = String(cashierProfile?.sourceRole || getCachedIdentity()?.role || '').toLowerCase();
+  const privilegedCashierOperator = ['admin', 'manager', 'super_admin', 'superadmin'].includes(operatorRole);
+  const receiptHistoryUnlocked = receiptAccessGranted || privilegedCashierOperator;
+
   const handleReceiptTabSelect = (nextTab) => {
-    if (nextTab === 'transactions' && !receiptAccessGranted) {
+    if (nextTab === 'transactions' && !receiptHistoryUnlocked) {
       setReceiptPin('');
       setReceiptPinError('');
       setShowReceiptPinModal(true);
@@ -3863,7 +3870,7 @@ const CashierPortal = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
         <div className="bg-white rounded-lg md:rounded-xl p-4 md:p-6 shadow-lg">
           <h3 className="text-lg md:text-xl font-bold text-gray-900 mb-4 md:mb-6">💳 Recent Transactions</h3>
-          {!receiptAccessGranted ? (
+          {!receiptHistoryUnlocked ? (
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-8 text-center">
               <FiLock className="mx-auto mb-3 h-10 w-10 text-slate-400" />
               <p className="font-semibold text-slate-800">Manager/admin PIN required</p>
@@ -4647,7 +4654,7 @@ const CashierPortal = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-28 sm:pb-8">
         {activeTab === 'pos' && renderPOS()}
         {activeTab === 'dashboard' && renderDashboard()}
-        {activeTab === 'transactions' && receiptAccessGranted && (
+        {activeTab === 'transactions' && receiptHistoryUnlocked && (
           <div className="animate-fadeInUp">
             <div className="mb-6">
               <h2 className="text-3xl font-bold text-gray-900 mb-2 flex items-center">
@@ -4658,7 +4665,7 @@ const CashierPortal = () => {
             <TransactionHistory
               cashierId={cashierProfile?.user_id || cashierProfile?.id}
               supermarketId={cashierProfile?.supermarket_id}
-              allowCloseDay={receiptAccessGranted}
+              allowCloseDay={receiptHistoryUnlocked}
             />
           </div>
         )}

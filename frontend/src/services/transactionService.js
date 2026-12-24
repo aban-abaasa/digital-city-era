@@ -845,6 +845,20 @@ class TransactionService {
 
       if (transError) throw transError;
 
+      const paymentValue = (transaction) => [
+        transaction?.payment_provider,
+        transaction?.payment_method,
+        transaction?.paymentMethod,
+      ].filter(Boolean).join(' ').toLowerCase();
+      const paymentMatches = (pattern) => transactions.filter((transaction) => pattern.test(paymentValue(transaction)));
+      const paymentCount = (pattern) => paymentMatches(pattern).length;
+      const paymentAmount = (pattern) => paymentMatches(pattern)
+        .reduce((sum, transaction) => sum + parseFloat(transaction.total_amount || 0), 0);
+      const cashPattern = /cash|cod|cash_on_delivery/;
+      const momoPattern = /mtn|momo|mobile[ _-]?money/;
+      const airtelPattern = /airtel/;
+      const cardPattern = /card|visa|mastercard/;
+
       // Calculate report metrics
       const report = {
         report_date: new Date(date).toISOString().split('T')[0],
@@ -854,14 +868,14 @@ class TransactionService {
         total_discounts_given: transactions.reduce((sum, t) => sum + parseFloat(t.discount_amount || 0), 0),
         
         // Payment methods - Fixed: using payment_provider instead of payment_method
-        cash_transactions: transactions.filter(t => t.payment_provider?.toLowerCase() === 'cash').length,
-        cash_amount: transactions.filter(t => t.payment_provider?.toLowerCase() === 'cash').reduce((sum, t) => sum + parseFloat(t.total_amount || 0), 0),
-        momo_transactions: transactions.filter(t => t.payment_provider?.toLowerCase().includes('mtn') || t.payment_provider?.toLowerCase().includes('momo')).length,
-        momo_amount: transactions.filter(t => t.payment_provider?.toLowerCase().includes('mtn') || t.payment_provider?.toLowerCase().includes('momo')).reduce((sum, t) => sum + parseFloat(t.total_amount || 0), 0),
-        airtel_transactions: transactions.filter(t => t.payment_provider?.toLowerCase().includes('airtel')).length,
-        airtel_amount: transactions.filter(t => t.payment_provider?.toLowerCase().includes('airtel')).reduce((sum, t) => sum + parseFloat(t.total_amount || 0), 0),
-        card_transactions: transactions.filter(t => t.payment_provider?.toLowerCase().includes('card') || t.payment_provider?.toLowerCase().includes('visa') || t.payment_provider?.toLowerCase().includes('mastercard')).length,
-        card_amount: transactions.filter(t => t.payment_provider?.toLowerCase().includes('card') || t.payment_provider?.toLowerCase().includes('visa') || t.payment_provider?.toLowerCase().includes('mastercard')).reduce((sum, t) => sum + parseFloat(t.total_amount || 0), 0),
+        cash_transactions: paymentCount(cashPattern),
+        cash_amount: paymentAmount(cashPattern),
+        momo_transactions: paymentCount(momoPattern),
+        momo_amount: paymentAmount(momoPattern),
+        airtel_transactions: paymentCount(airtelPattern),
+        airtel_amount: paymentAmount(airtelPattern),
+        card_transactions: paymentCount(cardPattern),
+        card_amount: paymentAmount(cardPattern),
         
         // Performance
         average_basket_size: transactions.length > 0 ? transactions.reduce((sum, t) => sum + parseFloat(t.total_amount || 0), 0) / transactions.length : 0,

@@ -72,6 +72,7 @@ $migrationFiles = @(
   # Tax settings used to label catalog prices consistently on every local till
   'ADD_SUPERMARKET_TAX_INCLUSION_SETTING.sql',
   'ADD_STORE_VAT_OPT_IN.sql',
+  'ALLOW_MANAGER_ADMIN_CASHIER_DAY_CLOSE.sql',
   'ADD_PRODUCT_TAX_INCLUSION_OVERRIDE.sql',
   'ADD_BUSINESS_LOCAL_SYNC_CONTROL_PLANE.sql',
   'ADD_BUSINESS_LOCAL_TEAM_MESSAGE_SYNC.sql',

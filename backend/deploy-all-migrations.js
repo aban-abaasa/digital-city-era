@@ -21,7 +21,8 @@ async function deployMigrations() {
     { name: 'ADD_SUPPLIERS_COLUMNS', file: 'ADD_SUPPLIERS_COLUMNS.sql' },
     { name: 'ADD_PURCHASE_ORDERS_COLUMNS', file: 'ADD_PURCHASE_ORDERS_COLUMNS.sql' },
     { name: 'ADD_CASHIER_DAY_CLOSE_AND_ADMIN_TRANSACTION_DELETE', file: 'ADD_CASHIER_DAY_CLOSE_AND_ADMIN_TRANSACTION_DELETE.sql' },
-    { name: 'ADD_CASHIER_DAY_PROFIT_METRICS', file: 'ADD_CASHIER_DAY_PROFIT_METRICS.sql' }
+    { name: 'ADD_CASHIER_DAY_PROFIT_METRICS', file: 'ADD_CASHIER_DAY_PROFIT_METRICS.sql' },
+    { name: 'ALLOW_MANAGER_ADMIN_CASHIER_DAY_CLOSE', file: 'ALLOW_MANAGER_ADMIN_CASHIER_DAY_CLOSE.sql' }
   ];
   
   const migrationsDir = path.join(process.cwd(), 'database', 'migrations');
