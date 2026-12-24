@@ -3,14 +3,14 @@
 -- This migration only adds/backfills the missing field; it does not delete data.
 
 ALTER TABLE public.products
-  ADD COLUMN IF NOT EXISTS tax_rate DECIMAL(5, 2) DEFAULT 18.00;
+  ADD COLUMN IF NOT EXISTS tax_rate DECIMAL(5, 2) DEFAULT 0.00;
 
 UPDATE public.products
-SET tax_rate = 18.00
+SET tax_rate = 0.00
 WHERE tax_rate IS NULL;
 
 ALTER TABLE public.products
-  ALTER COLUMN tax_rate SET DEFAULT 18.00;
+  ALTER COLUMN tax_rate SET DEFAULT 0.00;
 
 SELECT table_schema, table_name, column_name, data_type, column_default
 FROM information_schema.columns

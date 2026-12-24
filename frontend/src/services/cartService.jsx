@@ -170,7 +170,7 @@ export const cartService = {
           id: productId,
           name: product.name,
                price: productPrice,
-               tax_rate: product.tax_rate ?? 18,
+               tax_rate: product.tax_rate ?? 0,
                currency: String(product.price_currency || product.currency || 'UGX').toUpperCase(),
           image: product.product_images?.[0]?.image_url || null,
           sku: product.sku,
@@ -265,9 +265,12 @@ export const cartService = {
   },
 
   // Get cart totals with Uganda-specific calculations
-  getCartTotals: (cart, storeTaxIncluded = true) => {
+  getCartTotals: (cart, storeTaxIncluded = true, taxOptions = {}) => {
     const taxTotals = cart.reduce((totals, item) => {
-      const rate = Number(item.tax_rate ?? 18) / 100;
+      const rawRate = item.tax_rate == null || item.tax_rate === ''
+        ? taxOptions.vatRate
+        : item.tax_rate;
+      const rate = taxOptions.vatEnabled === true ? Math.max(0, Number(rawRate) || 0) / 100 : 0;
       const price = (Number(item.price) || 0) * (Number(item.quantity) || 0);
       const included = item.tax_included ?? storeTaxIncluded;
       const tax = rate > 0 ? (included ? price - price / (1 + rate) : price * rate) : 0;

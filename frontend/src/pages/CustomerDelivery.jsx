@@ -40,6 +40,8 @@ const CustomerDelivery = () => {
   const [selectedRating, setSelectedRating] = useState(0);
   const [loading, setLoading] = useState(() => navigator.onLine);
   const [taxIncluded, setTaxIncluded] = useState(true);
+  const [vatEnabled, setVatEnabled] = useState(false);
+  const [vatRate, setVatRate] = useState(18);
   const [wishlist, setWishlist] = useState(new Set());
   const [categories, setCategories] = useState([]);
   const [error, setError] = useState(null);
@@ -56,11 +58,16 @@ const CustomerDelivery = () => {
 
   useEffect(() => {
     const storeIds = [...new Set(cart.map((item) => item.supermarket_id).filter(Boolean))];
-    if (storeIds.length !== 1) { setTaxIncluded(true); return undefined; }
-    if (!navigator.onLine) { setTaxIncluded(true); return undefined; }
+    if (storeIds.length !== 1) { setTaxIncluded(true); setVatEnabled(false); return undefined; }
+    if (!navigator.onLine) { setTaxIncluded(true); setVatEnabled(false); return undefined; }
     let active = true;
-    supabase.from('supermarkets').select('tax_included').eq('id', storeIds[0]).maybeSingle()
-      .then(({ data }) => { if (active) setTaxIncluded(data?.tax_included !== false); });
+    supabase.from('supermarkets').select('tax_included, vat_enabled, vat_rate').eq('id', storeIds[0]).maybeSingle()
+      .then(({ data }) => {
+        if (!active) return;
+        setTaxIncluded(data?.tax_included !== false);
+        setVatEnabled(data?.vat_enabled === true);
+        setVatRate(Number(data?.vat_rate) || 18);
+      });
     return () => { active = false; };
   }, [cart]);
 
@@ -790,8 +797,8 @@ const CustomerDelivery = () => {
 
 
   const getCartTotals = useCallback(() => {
-    return cartService.getCartTotals(cart, taxIncluded);
-  }, [cart, taxIncluded]);
+    return cartService.getCartTotals(cart, taxIncluded, { vatEnabled, vatRate });
+  }, [cart, taxIncluded, vatEnabled, vatRate]);
 
   // Use categories from API or fallback to comprehensive categories
   const displayCategories = categories.length > 0 ? categories : [
@@ -830,7 +837,7 @@ const CustomerDelivery = () => {
           product_id: item.id,
           quantity: Number(item.quantity),
           unit_price: Number(item.price),
-          tax_rate: Number(item.tax_rate ?? 18),
+          tax_rate: Number(item.tax_rate ?? 0),
           tax_included: item.tax_included
         })),
         total_amount: totals.total,

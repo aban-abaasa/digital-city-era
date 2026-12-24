@@ -19,7 +19,6 @@ const supplierInventorySharingEnabled = (value) => value !== false && value !== 
 const OFFLINE_INSTALLERS = [
   { href: '/downloads/business-local-server-2gb-ram-lite-20gb-disk.zip', title: '2 GB Lite · 20 GB disk', detail: 'Cash sales, local products and stock' },
   { href: '/downloads/business-local-server-2gb-ram-lite-40gb-disk.zip', title: '2 GB Lite · 40 GB disk', detail: 'Lite features with more disk space' },
-  { href: '/downloads/business-local-server-4gb-ram-full-40gb-disk.zip', title: '4 GB Full · 40 GB disk', detail: 'Full services with team chat' },
 ];
 
 const OFFLINE_UPDATE_BRIDGE = {
@@ -92,6 +91,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(''); // details | logo | background | offers | pickup | supplier-visibility
   const [supplierLimitDraft, setSupplierLimitDraft] = useState('5');
+  const [vatRateDraft, setVatRateDraft] = useState('18');
   const [flash, setFlash] = useState({}); // { [sectionId]: { tone, text } }
   const [pinEditing, setPinEditing] = useState(false);
   const [pin, setPin] = useState(null); // the draft pickup point being placed on the map
@@ -118,6 +118,7 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
         setStore(data);
         setForm(formFrom(data));
         setSupplierLimitDraft(String(data?.metadata?.supplier_inventory_limit ?? 5));
+        setVatRateDraft(String(data?.vat_rate ?? 18));
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
@@ -198,6 +199,24 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
       say('offers', 'Saved');
     } catch (err) {
       say('offers', err.message || 'Could not save', 'bad');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveVatRate = async () => {
+    const rate = Number(vatRateDraft);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+      say('tax', 'Enter a VAT rate from 0 to 100', 'bad');
+      return;
+    }
+    setBusy('tax');
+    try {
+      await patch({ vat_rate: rate });
+      setVatRateDraft(String(rate));
+      say('tax', 'VAT rate saved');
+    } catch (err) {
+      say('tax', err.message || 'Could not save VAT rate', 'bad');
     } finally {
       setBusy('');
     }
@@ -421,23 +440,63 @@ const AdminStoreSettings = ({ supermarketId, typeEmoji, typeLabel, onSaved }) =>
         </form>
       </Section>
 
-      <Section id="tax" title="General tax setting" hint="This is the store default for products set to “Use store default”. A product can override it in Add Product." flash={flash.tax}>
+      <Section id="tax" title="VAT and tax setting" hint="VAT is disabled by default. Turn it on here before any product VAT rate can affect checkout totals." flash={flash.tax}>
         <div className="ass-row">
           <div className="ass-row-text">
-            <b>{store.tax_included !== false ? 'Tax included in selling price' : 'Tax added to selling price'}</b>
-            <span>{store.tax_included !== false
-              ? 'The customer pays the displayed price. Tax is calculated from within that price.'
-              : 'The displayed price is before tax. Tax is added to the amount due at checkout.'}</span>
+            <b>{store.vat_enabled === true ? `VAT enabled (${Number(store.vat_rate ?? 18)}%)` : 'VAT disabled — tax is 0%'}</b>
+            <span>{store.vat_enabled === true
+              ? 'Checkout will calculate VAT using each product rate, or this store rate when a product has no rate.'
+              : 'All checkout totals stay VAT-free until an admin enables VAT here.'}</span>
           </div>
           <Switch
-            label="Include tax in selling price"
+            label="Enable VAT for this store"
+            checked={store.vat_enabled === true}
+            disabled={busy === 'tax'}
+            onChange={async (value) => {
+              setBusy('tax');
+              try {
+                await patch({ vat_enabled: value });
+                say('tax', value ? 'VAT enabled' : 'VAT disabled; checkout tax is now 0%');
+              } catch (err) {
+                say('tax', err.message || 'Could not save', 'bad');
+              } finally { setBusy(''); }
+            }}
+          />
+        </div>
+        <div className="ass-row" style={{ marginTop: 12 }}>
+          <label className="ass-field">
+            <span>Default VAT rate (%)</span>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.1"
+              value={vatRateDraft}
+              disabled={busy === 'tax' || store.vat_enabled !== true}
+              onChange={(event) => setVatRateDraft(event.target.value)}
+              onBlur={saveVatRate}
+            />
+          </label>
+          <div className="ass-row-text">
+            <span>Product-level rates can still be set to 0 for exempt items.</span>
+          </div>
+        </div>
+        <div className="ass-row" style={{ marginTop: 12 }}>
+          <div className="ass-row-text">
+            <b>{store.tax_included !== false ? 'VAT included in selling price' : 'VAT added to selling price'}</b>
+            <span>{store.tax_included !== false
+              ? 'The customer pays the displayed price. When VAT is enabled, it is extracted from that price.'
+              : 'The displayed price is before VAT. When VAT is enabled, VAT is added at checkout.'}</span>
+          </div>
+          <Switch
+            label="Include VAT in selling price"
             checked={store.tax_included !== false}
             disabled={busy === 'tax'}
             onChange={async (value) => {
               setBusy('tax');
               try {
                 await patch({ tax_included: value });
-                say('tax', 'Tax pricing saved');
+                say('tax', 'VAT pricing saved');
               } catch (err) {
                 say('tax', err.message || 'Could not save', 'bad');
               } finally { setBusy(''); }

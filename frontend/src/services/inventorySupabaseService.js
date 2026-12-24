@@ -379,7 +379,7 @@ class InventorySupabaseService {
         cost_price = 0,
         wholesale_price = 0,
         selling_price = 0,
-        tax_rate = 18, // Uganda VAT
+        tax_rate = 0, // VAT is enabled by the store admin
         tax_included = null,
         initial_stock = 0,
         minimum_stock = 10,
@@ -499,7 +499,9 @@ class InventorySupabaseService {
       if (description && String(description).trim()) productInsert.description = String(description).trim();
       if (category_id) productInsert.category_id = category_id;
       if (brand && String(brand).trim()) productInsert.brand = String(brand).trim();
-      if (tax_rate) productInsert.tax_rate = parseFloat(tax_rate) || 18;
+      if (tax_rate !== null && tax_rate !== undefined && tax_rate !== '') {
+        productInsert.tax_rate = Math.max(0, parseFloat(tax_rate) || 0);
+      }
       productInsert.tax_included = tax_included == null ? null : Boolean(tax_included);
       if (markup_percentage) productInsert.markup_percentage = parseFloat(markup_percentage);
       if (generic_name) productInsert.generic_name = generic_name;

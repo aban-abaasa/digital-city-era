@@ -123,7 +123,11 @@ BEGIN
     -- selling_price already includes tax: the line total IS the price, and the
     -- tax is the portion sitting inside it (never added on top).
     v_unit_price := v_product.selling_price;
-    v_tax_rate   := v_product.tax_rate;
+    v_tax_rate   := CASE
+                      WHEN COALESCE((SELECT s.vat_enabled FROM public.supermarkets s WHERE s.id = v_supermarket_id), FALSE)
+                        THEN v_product.tax_rate
+                      ELSE 0
+                    END;
     v_line_total := ROUND(v_unit_price * v_qty, 2);
     v_tax_amount := CASE WHEN v_tax_rate > 0
                       THEN ROUND(v_line_total - (v_line_total / (1 + v_tax_rate / 100)), 2)

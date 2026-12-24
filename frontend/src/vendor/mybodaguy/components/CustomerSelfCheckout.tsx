@@ -67,6 +67,8 @@ interface SupermarketRow {
   price_currency?: string | null;
   owner_user_id: string | null;
   tax_included?: boolean | null;
+  vat_enabled?: boolean | null;
+  vat_rate?: number | null;
 }
 
 // Extend Window for BarcodeDetector (not in standard TS lib yet)
@@ -96,16 +98,16 @@ async function getIcanPrice(currency: string): Promise<number | null> {
   return price;
 }
 
-function cartTotals(cart: CartItem[], taxIncluded = true) {
+function cartTotals(cart: CartItem[], taxIncluded = true, vatEnabled = false, vatRate = 18) {
   const priceSubtotal = cart.reduce((s, i) => s + i.product.selling_price * i.quantity, 0);
   const tax = cart.reduce((s, i) => {
-    const rate = Number(i.product.tax_rate ?? 18);
+    const rate = vatEnabled ? Number(i.product.tax_rate ?? vatRate) : 0;
     const line = i.product.selling_price * i.quantity;
     const included = i.product.tax_included ?? taxIncluded;
     return s + (rate > 0 ? (included ? line - (line / (1 + rate / 100)) : line * rate / 100) : 0);
   }, 0);
   const includedTax = cart.reduce((s, i) => {
-    const rate = Number(i.product.tax_rate ?? 18);
+    const rate = vatEnabled ? Number(i.product.tax_rate ?? vatRate) : 0;
     const line = i.product.selling_price * i.quantity;
     return s + ((i.product.tax_included ?? taxIncluded) ? (rate > 0 ? line - line / (1 + rate / 100) : 0) : 0);
   }, 0);
@@ -232,7 +234,7 @@ export default function CustomerSelfCheckout({ user, shopMode: shopModeProp, onS
   useEffect(() => {
     supabase
       .from('supermarkets')
-      .select('id, name, location, business_type, owner_user_id, price_currency, tax_included')
+      .select('id, name, location, business_type, owner_user_id, price_currency, tax_included, vat_enabled, vat_rate')
       .eq('is_active', true)
       .order('name')
       .then(({ data, error }: { data: SupermarketRow[] | null; error: unknown }) => {
@@ -490,7 +492,7 @@ export default function CustomerSelfCheckout({ user, shopMode: shopModeProp, onS
         return;
       }
 
-      const total = cartTotals(items, store.tax_included !== false).total;
+      const total = cartTotals(items, store.tax_included !== false, store.vat_enabled === true, Number(store.vat_rate) || 18).total;
       // The store is paid in ICAN at the price of its own currency.
       const storeCurrency = (store.price_currency || 'UGX').toUpperCase();
       const storeIcanPrice = await getIcanPrice(storeCurrency);
@@ -502,7 +504,7 @@ export default function CustomerSelfCheckout({ user, shopMode: shopModeProp, onS
         quantity: i.quantity,
         // The RPC reads the store's tax mode and calculates the charged total.
         unit_price: i.product.selling_price,
-        tax_rate: Number(i.product.tax_rate ?? 18),
+          tax_rate: Number(i.product.tax_rate ?? 0),
       }));
 
       // The customer wallet is the payer and the store owner is the
@@ -714,7 +716,13 @@ export default function CustomerSelfCheckout({ user, shopMode: shopModeProp, onS
     else window.location.href = target;
   }
 
-  const totals = cartTotals(cart, supermarkets.find(sm => sm.id === selectedSupermarketId)?.tax_included !== false);
+  const selectedStore = supermarkets.find(sm => sm.id === selectedSupermarketId);
+  const totals = cartTotals(
+    cart,
+    selectedStore?.tax_included !== false,
+    selectedStore?.vat_enabled === true,
+    Number(selectedStore?.vat_rate) || 18
+  );
   // Everything is shown in the store's own currency, and ICAN is converted at that currency's price.
   const cartStoreId = cart[0]?.product.supermarket_id || selectedSupermarketId;
   const currency = (supermarkets.find(sm => sm.id === cartStoreId)?.price_currency || 'UGX').toUpperCase();

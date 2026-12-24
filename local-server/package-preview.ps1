@@ -1,3 +1,8 @@
+param(
+  [ValidateSet('all', '2gb')]
+  [string]$PackageSet = '2gb'
+)
+
 $ErrorActionPreference = 'Stop'
 
 $localServerRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -13,6 +18,9 @@ $profiles = @(
   [pscustomobject]@{ Id = '2gb-lite-40gb-disk'; Edition = 'lite'; MinimumMemoryGB = 2; MinimumDiskGB = 40; Archive = 'business-local-server-2gb-ram-lite-40gb-disk.zip' },
   [pscustomobject]@{ Id = '4gb-full-40gb-disk'; Edition = 'full'; MinimumMemoryGB = 4; MinimumDiskGB = 40; Archive = 'business-local-server-4gb-ram-full-40gb-disk.zip' }
 )
+if ($PackageSet -eq '2gb') {
+  $profiles = @($profiles | Where-Object { $_.Id -like '2gb-*' })
+}
 $frontendDist = Join-Path $projectRoot 'frontend\dist'
 $frontendDistFull = [System.IO.Path]::GetFullPath($frontendDist).TrimEnd('\')
 $distMigrationsDirectory = Join-Path $frontendDist 'local-server-migrations'
@@ -63,6 +71,7 @@ New-Item -ItemType Directory -Path $distMigrationsDirectory -Force | Out-Null
 $migrationFiles = @(
   # Tax settings used to label catalog prices consistently on every local till
   'ADD_SUPERMARKET_TAX_INCLUSION_SETTING.sql',
+  'ADD_STORE_VAT_OPT_IN.sql',
   'ADD_PRODUCT_TAX_INCLUSION_OVERRIDE.sql',
   'ADD_BUSINESS_LOCAL_SYNC_CONTROL_PLANE.sql',
   'ADD_BUSINESS_LOCAL_TEAM_MESSAGE_SYNC.sql',

@@ -268,6 +268,8 @@ const CashierPortal = () => {
   const [cashierProfile, setCashierProfile] = useState({
     id: null,
     supermarket_id: null,
+    vat_enabled: false,
+    vat_rate: 18,
     businessType: null,
     name: 'Cashier',
     phone: '+256 XXX XXX XXX',
@@ -622,7 +624,7 @@ const CashierPortal = () => {
             : productImages,
           price: product.price || 0,
           selling_price: product.selling_price || 0,
-          tax_rate: Number(product.tax_rate ?? 18),
+          tax_rate: Number(product.tax_rate ?? 0),
           tax_included: product.tax_included,
           cost_price: product.cost_price || 0,
           category: product.category || 'General',
@@ -780,14 +782,18 @@ const CashierPortal = () => {
         // inventorySupabaseService.js's businessType lookup.
         let businessType = null;
         let storeTaxIncluded = true;
+        let storeVatEnabled = false;
+        let storeVatRate = 18;
         if (cashierData.supermarket_id) {
           const { data: store, error: storeError } = await supabase
             .from('supermarkets')
-            .select('business_type, tax_included')
+            .select('business_type, tax_included, vat_enabled, vat_rate')
             .eq('id', cashierData.supermarket_id)
             .maybeSingle();
           businessType = store?.business_type || null;
           storeTaxIncluded = store?.tax_included !== false;
+          storeVatEnabled = store?.vat_enabled === true;
+          storeVatRate = Number(store?.vat_rate) || 18;
           // Couldn't ask (flaky link) — don't downgrade a known business type
           // to "unknown", which would switch off wholesale/boutique behavior.
           if (!businessType && storeError) businessType = (await loadCachedProfile())?.businessType || null;
@@ -799,6 +805,8 @@ const CashierPortal = () => {
           supermarket_id: cashierData.supermarket_id, // CRITICAL: Supermarket ID for RLS filtering
           businessType,
           tax_included: storeTaxIncluded,
+          vat_enabled: storeVatEnabled,
+          vat_rate: storeVatRate,
           name: cashierData.full_name && cashierData.full_name.trim() ? cashierData.full_name : 'Cashier',
           phone: cashierData.phone && cashierData.phone.trim() ? cashierData.phone : '+256 XXX XXX XXX',
           email: cashierData.email || user.email || 'your.email@example.com',
@@ -1810,7 +1818,10 @@ const CashierPortal = () => {
         }];
       }
 
-      const { subtotal, tax, total } = calculateTaxTotals(newItems, cashierProfile.tax_included !== false);
+      const { subtotal, tax, total } = calculateTaxTotals(newItems, cashierProfile.tax_included !== false, {
+        vatEnabled: cashierProfile.vat_enabled === true,
+        vatRate: cashierProfile.vat_rate
+      });
 
       return {
         ...prev,
@@ -1916,7 +1927,10 @@ const CashierPortal = () => {
   const removeItemFromTransaction = (cartLineId) => {
     setCurrentTransaction(prev => {
       const newItems = prev.items.filter(item => (item.cartLineId || item.id) !== cartLineId);
-      const { subtotal, tax, total } = calculateTaxTotals(newItems, cashierProfile.tax_included !== false);
+      const { subtotal, tax, total } = calculateTaxTotals(newItems, cashierProfile.tax_included !== false, {
+        vatEnabled: cashierProfile.vat_enabled === true,
+        vatRate: cashierProfile.vat_rate
+      });
 
       return {
         ...prev,
@@ -1944,7 +1958,10 @@ const CashierPortal = () => {
           : item
       );
 
-      const { subtotal, tax, total } = calculateTaxTotals(newItems, cashierProfile.tax_included !== false);
+      const { subtotal, tax, total } = calculateTaxTotals(newItems, cashierProfile.tax_included !== false, {
+        vatEnabled: cashierProfile.vat_enabled === true,
+        vatRate: cashierProfile.vat_rate
+      });
 
       return {
         ...prev,
@@ -2182,6 +2199,8 @@ const CashierPortal = () => {
         subtotal: currentTransaction.subtotal,
         tax: currentTransaction.tax,
         taxIncluded: cashierProfile.tax_included !== false,
+        vatEnabled: cashierProfile.vat_enabled === true,
+        vatRate: cashierProfile.vat_rate,
         total: currentTransaction.total,
         paymentMethod: paymentMethod,
         paymentReference: result.transactionId,
@@ -2641,6 +2660,8 @@ const CashierPortal = () => {
         subtotal: sale.subtotal,
         tax: sale.tax,
         total: sale.total,
+        vatEnabled: cashierProfile.vat_enabled === true,
+        vatRate: cashierProfile.vat_rate,
         paymentMethod: { id: paidMethod.id, name: paidMethod.name },
         paymentReference,
         paymentFee: 0,

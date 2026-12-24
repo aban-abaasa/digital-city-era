@@ -97,6 +97,8 @@ class TransactionService {
         expenditureCategory = null,  // Category classification
         jobStatus = null,  // Service-ticket progress (e.g. laundry): pending/in_progress/ready_for_collection/collected
         taxIncluded = true,
+        vatEnabled = false,
+        vatRate = 18,
         dueDate = null,  // Optional invoice due date when the sale is not fully paid
         clientTransactionId = null,  // Set by the offline queue (posOfflineQueue.js) so a replay can't double-insert
         soldAt = null  // Original sale time when replaying a sale recorded offline
@@ -175,7 +177,7 @@ class TransactionService {
         // Financial
         subtotal: parseFloat(subtotal),
         tax_amount: parseFloat(tax),
-        tax_rate: 18.00, // Uganda VAT
+        tax_rate: vatEnabled ? (Number(vatRate) || 0) : 0,
         total_amount: parseFloat(total),
         
         // Payment
@@ -273,7 +275,9 @@ class TransactionService {
         // otherwise it is the tax added to the pre-tax line total.
         tax_amount: (() => {
           const lineTotal = parseFloat(item.selling_price || item.price) * parseInt(item.quantity);
-          const rate = Number(item.tax_rate ?? 18) / 100;
+          const rate = vatEnabled
+            ? (Number(item.tax_rate ?? vatRate) || 0) / 100
+            : 0;
           const lineTaxIncluded = item.tax_included ?? taxIncluded;
           return lineTaxIncluded ? lineTotal - (lineTotal / (1 + rate)) : lineTotal * rate;
         })()

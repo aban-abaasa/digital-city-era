@@ -64,13 +64,22 @@ import {
 const POS = () => {
   const navigate = useNavigate();
   const [storeTaxIncluded, setStoreTaxIncluded] = useState(true);
+  const [storeVatEnabled, setStoreVatEnabled] = useState(false);
+  const [storeVatRate, setStoreVatRate] = useState(18);
 
   useEffect(() => {
     let active = true;
     inventoryService.getCurrentSupermarketId().then(async (storeId) => {
       if (!storeId) return;
-      const { data } = await supabase.from('supermarkets').select('tax_included').eq('id', storeId).maybeSingle();
-      if (active && data) setStoreTaxIncluded(data.tax_included !== false);
+      const { data } = await supabase.from('supermarkets')
+        .select('tax_included, vat_enabled, vat_rate')
+        .eq('id', storeId)
+        .maybeSingle();
+      if (active && data) {
+        setStoreTaxIncluded(data.tax_included !== false);
+        setStoreVatEnabled(data.vat_enabled === true);
+        setStoreVatRate(Number(data.vat_rate) || 18);
+      }
     }).catch(() => {});
     return () => { active = false; };
   }, []);
@@ -411,7 +420,7 @@ const POS = () => {
         price: product.price || product.selling_price || 0,
         selling_price: product.selling_price,
         cost_price: product.cost_price,
-        tax_rate: product.tax_rate || 18,
+        tax_rate: product.tax_rate ?? 0,
         tax_included: product.tax_included,
         barcode: product.barcode,
         sku: product.sku,
@@ -663,8 +672,10 @@ const POS = () => {
     return (cart || []).reduce((sum, item) => sum + (item.price * item.quantity), 0);
   };
 
+  const taxOptions = { vatEnabled: storeVatEnabled, vatRate: storeVatRate };
+
   const calculateTax = () => {
-    return calculateTaxTotals(cart, storeTaxIncluded).tax;
+    return calculateTaxTotals(cart, storeTaxIncluded, taxOptions).tax;
   };
 
   const calculateLoyaltyDiscount = () => {
@@ -677,7 +688,7 @@ const POS = () => {
 
   const calculateTotal = () => {
     const discount = calculateLoyaltyDiscount();
-    return calculateTaxTotals(cart, storeTaxIncluded).total - discount;
+    return calculateTaxTotals(cart, storeTaxIncluded, taxOptions).total - discount;
   };
 
   const getChange = () => {
@@ -716,7 +727,7 @@ const POS = () => {
     }
 
     const amountDue = supabaseConfig.localBusinessServer
-      ? calculateTaxTotals(cart, storeTaxIncluded).total
+      ? calculateTaxTotals(cart, storeTaxIncluded, taxOptions).total
       : calculateTotal();
     if (paymentMethod === 'cash' && parseFloat(amountReceived) < amountDue) {
       playSound('error');
@@ -729,11 +740,11 @@ const POS = () => {
       try {
         if (paymentMethod !== 'cash') throw new Error('This business server currently accepts cash sales only.');
         const staff = getLocalStaffSession()?.user;
-        const subtotal = calculateTaxTotals(cart, storeTaxIncluded).subtotal;
+        const subtotal = calculateTaxTotals(cart, storeTaxIncluded, taxOptions).subtotal;
         const tax = calculateTax();
         // The local cash RPC validates the catalog total and does not apply
         // the cloud-only loyalty discount path.
-        const total = calculateTaxTotals(cart, storeTaxIncluded).total;
+        const total = calculateTaxTotals(cart, storeTaxIncluded, taxOptions).total;
         const amountPaid = Number(amountReceived);
         const clientTransactionId = `POS-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
         const soldAt = new Date().toISOString();
@@ -818,7 +829,7 @@ const POS = () => {
         })),
         customerId: customer?._id,
         paymentMethod,
-        subtotal: calculateTaxTotals(cart, storeTaxIncluded).subtotal,
+        subtotal: calculateTaxTotals(cart, storeTaxIncluded, taxOptions).subtotal,
         tax: calculateTax(),
         discount: calculateLoyaltyDiscount(),
         total: calculateTotal(),

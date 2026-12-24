@@ -144,7 +144,7 @@ const AdjustSheet = ({ item, onClose, onSaved }) => {
 };
 
 const AddProductSheet = ({ pairedToProfile, onClose, onAdded }) => {
-  const [form, setForm] = useState({ name: '', price: '', stock: '', sku: '', barcode: '', tax: '18', low: '10' });
+  const [form, setForm] = useState({ name: '', price: '', stock: '', sku: '', barcode: '', tax: '0', low: '10' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [suggestionMode, setSuggestionMode] = useState(null);
