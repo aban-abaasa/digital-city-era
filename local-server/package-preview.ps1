@@ -72,6 +72,7 @@ $migrationFiles = @(
   # Tax settings used to label catalog prices consistently on every local till
   'ADD_SUPERMARKET_TAX_INCLUSION_SETTING.sql',
   'ADD_STORE_VAT_OPT_IN.sql',
+  'ADD_SUPERMARKET_VAT_CATEGORIES.sql',
   'ALLOW_MANAGER_ADMIN_CASHIER_DAY_CLOSE.sql',
   'ADD_PRODUCT_TAX_INCLUSION_OVERRIDE.sql',
   'ADD_BUSINESS_LOCAL_SYNC_CONTROL_PLANE.sql',
@@ -209,6 +210,12 @@ try {
     $legacyArchive = Join-Path $downloads 'business-local-server-installer.zip'
     if (Test-Path -LiteralPath $legacyArchive) {
       Remove-Item -LiteralPath $legacyArchive -Force
+    }
+    if ($PackageSet -eq '2gb') {
+      $fullProfileArchive = Join-Path $downloads 'business-local-server-4gb-ram-full-40gb-disk.zip'
+      if (Test-Path -LiteralPath $fullProfileArchive) {
+        Remove-Item -LiteralPath $fullProfileArchive -Force
+      }
     }
   }
 } finally {

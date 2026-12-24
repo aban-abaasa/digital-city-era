@@ -14,6 +14,7 @@ import BusinessOperationsHub from '../components/BusinessOperationsHub';
 import UseBusinessProfileTab from '../components/UseBusinessProfileTab';
 import ProductInventoryInterface from '../components/ProductInventoryInterface';
 import TransactionHistory from '../components/TransactionHistory';
+import AdminTaxReport from '../components/AdminTaxReport';
 import OrderInventoryPOSControl from '../components/OrderInventoryPOSControl';
 import BookingsPanel from '../components/booking/BookingsPanel';
 import SupermarketaWalletApprovalBell from '../components/SupermarketaWalletApprovalBell';
@@ -75,6 +76,7 @@ const AdminPortal = ({ authenticatedUser = null }) => {
   );
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [activeSection, setActiveSection] = useState('dashboard');
+  const [transactionView, setTransactionView] = useState('ledger');
   // Bumped by every "Add products" shortcut; Order Inventory opens its Add Products page when it changes
   const [addProductsSignal, setAddProductsSignal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -6020,11 +6022,35 @@ const AdminPortal = ({ authenticatedUser = null }) => {
               <div className="cashier-receipts-page admin-transactions-page">
                 <header className="cashier-receipts-heading">
                   <p className="classic-eyebrow">Admin · Sales oversight</p>
-                  <h2><FiFileText aria-hidden="true" /> Transaction ledger</h2>
-                  <p>Search, review and reconcile every sale from your store.</p>
+                  <h2><FiFileText aria-hidden="true" /> {transactionView === 'tax' ? 'Tax report' : 'Transaction ledger'}</h2>
+                  <p>{transactionView === 'tax' ? 'Review VAT safely without putting tax back on customer receipts.' : 'Search, review and reconcile every sale from your store.'}</p>
                 </header>
+                <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Transaction history views">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={transactionView === 'ledger'}
+                    onClick={() => setTransactionView('ledger')}
+                    className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${transactionView === 'ledger' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+                  >
+                    Transaction ledger
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={transactionView === 'tax'}
+                    onClick={() => setTransactionView('tax')}
+                    className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${transactionView === 'tax' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+                  >
+                    Tax report
+                  </button>
+                </div>
                 <div className="admin-transactions-ledger">
-                  <TransactionHistory viewMode="admin" supermarketId={currentAdmin.supermarket_id} classicLayout />
+                  {transactionView === 'tax' ? (
+                    <AdminTaxReport supermarketId={currentAdmin.supermarket_id} />
+                  ) : (
+                    <TransactionHistory viewMode="admin" supermarketId={currentAdmin.supermarket_id} classicLayout />
+                  )}
                 </div>
               </div>
             )}

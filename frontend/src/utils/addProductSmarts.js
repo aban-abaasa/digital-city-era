@@ -23,6 +23,23 @@ const PHARMACY_CATEGORY_HINTS = [
   { category: 'Health & Pharmacy', words: ['medicine', 'medication', 'tablet', 'capsule', 'paracetamol', 'panadol', 'ibuprofen', 'amoxicillin', 'aspirin', 'antibiotic', 'cough syrup'] }
 ];
 
+const SUPERMARKET_CATEGORY_HINTS = [
+  { category: 'Fresh Fruits & Vegetables', alternatives: ['Fruits & Vegetables', 'Fresh Produce'], words: ['banana', 'matooke', 'plantain', 'tomato', 'onion', 'potato', 'cassava', 'avocado', 'mango', 'orange', 'apple', 'pineapple', 'cabbage', 'carrot', 'spinach', 'vegetable', 'fruit'] },
+  { category: 'Raw Milk & Farm Eggs', alternatives: ['Dairy & Eggs'], words: ['raw milk', 'fresh milk', 'farm egg', 'fresh egg', 'egg tray', 'eggs'] },
+  { category: 'Packaged & Processed Foods', alternatives: ['Canned & Packaged', 'Groceries'], words: ['biscuit', 'cereal', 'noodle', 'pasta', 'canned', 'packet', 'snack', 'confection', 'jam', 'sauce', 'processed'] },
+  { category: 'Grains & Cereals', alternatives: ['Groceries'], words: ['rice', 'maize', 'posho', 'flour', 'wheat', 'beans', 'lentil', 'cereal', 'grain'] },
+  { category: 'Oils & Fats', alternatives: ['Groceries'], words: ['cooking oil', 'sunflower oil', 'vegetable oil', 'margarine', 'butter', 'ghee'] },
+  { category: 'Household Supplies', alternatives: ['Household Supplies'], words: ['detergent', 'soap', 'tissue', 'bleach', 'sponge', 'broom', 'bucket', 'cleaner'] },
+  { category: 'Cosmetics & Personal Care', alternatives: ['Personal Care'], words: ['lotion', 'shampoo', 'toothpaste', 'deodorant', 'perfume', 'cosmetic', 'sanitary'] },
+  { category: 'Mobile Phones & Accessories', alternatives: ['Electronics'], words: ['phone', 'smartphone', 'charger', 'earphone', 'headphone', 'usb', 'cable', 'power bank'] }
+];
+
+const findNamedCategory = (categories, preferred, alternatives = []) => {
+  const names = [preferred, ...alternatives].map((name) => normalizeName(name));
+  return (categories || []).find((category) => names.includes(normalizeName(category?.name)))
+    || (categories || []).find((category) => names.some((name) => name && normalizeName(category?.name).includes(name)));
+};
+
 // Products already in the shop that look like the one being typed: the exact same name first
 // ('same'), then names that start with it or contain it ('similar'). Needs 3+ letters so that
 // typing "r" does not flag the whole shelf.
@@ -64,6 +81,12 @@ export const suggestCategoryId = (name, products, categories) => {
   for (const hint of PHARMACY_CATEGORY_HINTS) {
     if (!hint.words.some((word) => normalizedName.includes(normalizeName(word)))) continue;
     const category = (categories || []).find((item) => item?.name?.trim().toLowerCase() === hint.category.toLowerCase());
+    if (category) return category.id;
+  }
+
+  for (const hint of SUPERMARKET_CATEGORY_HINTS) {
+    if (!hint.words.some((word) => normalizedName.includes(normalizeName(word)))) continue;
+    const category = findNamedCategory(categories, hint.category, hint.alternatives);
     if (category) return category.id;
   }
 

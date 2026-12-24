@@ -715,8 +715,10 @@ const CashierPortal = () => {
           category_id: row.category_id,
           priceTiers: [],
           variants: [],
-          category: 'General',
-          categoryName: 'General',
+          category: row.category_name || row.category || 'General',
+          categoryName: row.category_name || row.category || 'General',
+          vat_treatment: row.vat_treatment || null,
+          vat_exempt: row.vat_exempt === true || row.vat_treatment === 'exempt',
         }));
 
         // A transient empty catalog must not blank a working till. A non-empty
@@ -743,7 +745,7 @@ const CashierPortal = () => {
         Promise.race([
           fetchAllRows(() => supabase
             .from('products')
-        .select('id, name, price, selling_price, cost_price, barcode, sku, image_url, images, is_active, inventory_mode, tax_rate, tax_included')
+        .select('id, name, price, selling_price, cost_price, category_id, barcode, sku, image_url, images, is_active, inventory_mode, tax_rate, tax_included')
             // Match Admin Inventory's legacy-status behavior: NULL means the
             // product predates the status column and is still sellable.
             .or('is_active.eq.true,is_active.is.null')
@@ -782,6 +784,23 @@ const CashierPortal = () => {
         toast.error("Couldn't load products and none are saved on this device yet.");
         return;
       }
+
+      // Carry category VAT treatment onto cart lines. This lets the admin tax
+      // report identify exempt farm produce even when checkout VAT is disabled.
+      let categoryRows = [];
+      if (productsResult.data?.length) {
+        const categoryResult = await supabase
+          .from('categories')
+          .select('id, name, vat_treatment')
+          .order('name');
+        if (categoryResult.error) {
+          const legacyCategoryResult = await supabase.from('categories').select('id, name').order('name');
+          categoryRows = legacyCategoryResult.data || [];
+        } else {
+          categoryRows = categoryResult.data || [];
+        }
+      }
+      const categoriesById = Object.fromEntries(categoryRows.map((category) => [category.id, category]));
 
       // Create stock map
       const stockMap = {};
@@ -856,8 +875,11 @@ const CashierPortal = () => {
           priceTiers: tiersByProduct[p.id] || [],
           variants: variantsByProduct[p.id] || [],
           batches: sellableBatches(batchesByProduct[p.id]),
-          category: 'General',
-          categoryName: 'General'
+          category_id: p.category_id || null,
+          category: categoriesById[p.category_id]?.name || 'General',
+          categoryName: categoriesById[p.category_id]?.name || 'General',
+          vat_treatment: categoriesById[p.category_id]?.vat_treatment || null,
+          vat_exempt: categoriesById[p.category_id]?.vat_treatment === 'exempt'
         };
       })).sort((a, b) => a.name.localeCompare(b.name));
 

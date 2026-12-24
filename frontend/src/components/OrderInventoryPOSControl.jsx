@@ -1115,7 +1115,7 @@ const OrderInventoryPOSControl = ({ openAddSignal = 0, adminAuthorized = false, 
       // Load categories
       let { data: categoriesData, error: categoriesError } = await supabase
         .from('categories')
-        .select('id, name, kind')
+        .select('id, name, kind, vat_treatment')
         .order('name');
 
       // Older deployments may not have ADD_CATEGORY_KINDS.sql yet. Keep the

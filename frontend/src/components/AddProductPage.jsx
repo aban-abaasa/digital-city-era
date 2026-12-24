@@ -223,7 +223,11 @@ const AddProductPage = ({
     .filter((group) => group.items.length > 0)
     .map((group) => (
       <optgroup key={group.label} label={group.label}>
-        {group.items.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+        {group.items.map((category) => (
+          <option key={category.id} value={category.id}>
+            {category.name}{category.vat_treatment === 'exempt' ? ' · VAT exempt' : ''}
+          </option>
+        ))}
       </optgroup>
     ));
 
@@ -597,19 +601,45 @@ const AddProductPage = ({
                   )}
 
                   <div className="mt-4">
-                    <label htmlFor="ap-category" className="ap-label">{businessType === 'pharmacy' ? 'Pharmacy product category' : 'Product category'} <span className="font-normal" style={{ color: 'var(--ap-muted)' }}>(optional)</span></label>
-                    <select
-                      id="ap-category"
-                      className="ap-input"
-                      value={product.category_id || ''}
-                      onChange={(e) => { setProduct((previous) => ({ ...previous, category_id: e.target.value || null })); setCategoryFromName(false); }}
-                    >
-                      <option value="">No category</option>
-                      {categoryOptions}
-                    </select>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="ap-category" className="ap-label mb-0">{businessType === 'pharmacy' ? 'Pharmacy product category' : 'Product category'} <span className="font-normal" style={{ color: 'var(--ap-muted)' }}>(optional)</span></label>
+                      {product.category_id && (
+                        <button
+                          type="button"
+                          className="text-xs font-bold text-red-700 underline decoration-dotted underline-offset-2 hover:text-red-900"
+                          onClick={() => { setProduct((previous) => ({ ...previous, category_id: null })); setCategoryFromName(false); }}
+                        >
+                          Clear category
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                      <select
+                        id="ap-category"
+                        className="ap-input flex-1"
+                        value={product.category_id || ''}
+                        onChange={(e) => { setProduct((previous) => ({ ...previous, category_id: e.target.value || null })); setCategoryFromName(false); }}
+                      >
+                        <option value="">No category</option>
+                        {categoryOptions}
+                      </select>
+                      <button
+                        type="button"
+                        className="ap-chip justify-center"
+                        disabled={!suggestedCategory}
+                        title={suggestedCategory ? `Suggest ${suggestedCategory.name} from the product name` : 'Type a more specific product name for a suggestion'}
+                        onClick={() => {
+                          if (!suggestedCategory) return;
+                          setProduct((previous) => ({ ...previous, category_id: suggestedCategory.id }));
+                          setCategoryFromName(true);
+                        }}
+                      >
+                        <FiZap className="h-4 w-4" /> Smart suggest
+                      </button>
+                    </div>
                     <p className="ap-hint">Product categories only. Add services from the Services tab to keep service categories separate.</p>
                     {categoryFromName && chosenCategory && suggestedCategoryId === product.category_id && (
-                      <p className="ap-hint">💡 Picked <b>{chosenCategory.name}</b> from the name. Change it if that is wrong.</p>
+                      <p className="ap-hint">💡 Suggested <b>{chosenCategory.name}</b> from the product name. Change or clear it if that is wrong.</p>
                     )}
                     {!product.category_id && suggestedCategory && (
                       <button
@@ -936,7 +966,12 @@ const AddProductPage = ({
                 <p className="text-sm font-bold">Type your products, one per line</p>
                 <p className="ap-hint">Name and price are all you need; cost lets us show your profit, and the picture button adds a photo. Press Enter to move along; a new line appears at the end. Barcodes are made for you.</p>
                 <div className="mt-3">
-                  <label htmlFor="ap-quick-category" className="ap-label">Category for all of these <span className="font-normal" style={{ color: 'var(--ap-muted)' }}>(optional)</span></label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="ap-quick-category" className="ap-label mb-0">Category for all of these <span className="font-normal" style={{ color: 'var(--ap-muted)' }}>(optional)</span></label>
+                    {quickCategory && (
+                      <button type="button" className="text-xs font-bold text-red-700 underline decoration-dotted underline-offset-2 hover:text-red-900" onClick={() => setQuickCategory('')}>Clear category</button>
+                    )}
+                  </div>
                   <select id="ap-quick-category" className="ap-input" value={quickCategory} onChange={(e) => setQuickCategory(e.target.value)}>
                     <option value="">No category</option>
                     {categoryOptions}
