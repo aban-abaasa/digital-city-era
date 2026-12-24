@@ -2,15 +2,20 @@
 // amount entered for the product. Supplier and admin buying prices are already
 // gross amounts. VAT is extracted for reporting and never added on top.
 
+import {
+  DEFAULT_SUPPLIER_VAT_RATE,
+  supplierCostTaxIncludedFor,
+  supplierCostTaxRateFor
+} from './costPricing';
+
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
 // Kept as a named helper for existing callers. Purchase-order prices are
 // always inclusive, regardless of legacy line metadata or price source.
-export const lineTaxIncluded = () => true;
-export const lineTaxRate = (item, defaultTaxRate = 18) => {
-  const rate = Number(item?.tax_rate);
-  return Number.isFinite(rate) && rate >= 0 ? rate : Number(defaultTaxRate) || 0;
-};
+export const lineTaxIncluded = (item) => supplierCostTaxIncludedFor(item);
+export const lineTaxRate = (item, defaultTaxRate = DEFAULT_SUPPLIER_VAT_RATE) => (
+  supplierCostTaxRateFor(item, defaultTaxRate)
+);
 
 export const calculateSupplierOrderTotals = (items = [], defaultTaxRate = 18) => {
   let subtotal = 0;

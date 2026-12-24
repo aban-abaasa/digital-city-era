@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { transferFromBusinessWallet, getOrCreateBusinessWallet } from './icanWalletService';
 import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
+import { supplierCostTaxRateFor } from '../utils/costPricing';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -370,7 +371,10 @@ export const createPurchaseOrder = async (orderData) => {
     const orderItems = (orderData.items || []).map((item) => ({
       ...item,
       tax_included: true,
+      cost_tax_included: true,
+      supplier_tax_included: true,
       supplier_price_tax_included: true,
+      supplier_tax_rate: supplierCostTaxRateFor(item, orderData.tax_rate ?? 18),
       supplier_price_normalized: true,
     }));
     const { subtotal, tax: taxAmount, total: totalAmount } = calculateSupplierOrderTotals(orderItems);

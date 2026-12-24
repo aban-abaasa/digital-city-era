@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiDownload, FiRefreshCw } from 'react-icons/fi';
+import { FiAlertCircle, FiDownload, FiFileText, FiRefreshCw } from 'react-icons/fi';
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import { autoTable } from 'jspdf-autotable';
 import { supabase } from '../services/supabase';
 import transactionService from '../services/transactionService';
+import { splitSupplierCost, supplierCostTaxRateFor } from '../utils/costPricing';
+import { calculateSupplierOrderTotals } from '../utils/supplierOrderPricing';
 
 const inputDate = (date) => {
   const value = date instanceof Date ? date : new Date();
@@ -57,6 +62,33 @@ const isVatExemptItem = (item) => {
   return VAT_EXEMPT_CATEGORY_HINTS.some((hint) => category.includes(hint));
 };
 
+const purchaseItems = (purchase) => {
+  if (Array.isArray(purchase?.items)) return purchase.items;
+  if (typeof purchase?.items === 'string') {
+    try {
+      const parsed = JSON.parse(purchase.items);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
+const supplierPurchaseVat = (purchase, defaultRate) => {
+  const storedTax = numberOrNull(purchase?.tax_amount);
+  if (storedTax !== null && storedTax > 0) return storedTax;
+
+  const items = purchaseItems(purchase);
+  if (items.length > 0) {
+    const rate = supplierCostTaxRateFor(purchase, defaultRate);
+    return calculateSupplierOrderTotals(items, rate).tax;
+  }
+
+  const total = firstNumber(purchase?.total_amount, purchase?.total_amount_ugx) ?? 0;
+  return splitSupplierCost(total, purchase, defaultRate).inputVat;
+};
+
 const calculateTransactionVat = (transaction, storeTaxIncluded, defaultRate, checkoutVatEnabled) => {
   const items = Array.isArray(transaction?.items) ? transaction.items : [];
   const storedTax = Math.max(0, numberOrNull(transaction?.tax_amount) ?? 0);
@@ -103,15 +135,12 @@ const calculateTransactionVat = (transaction, storeTaxIncluded, defaultRate, che
       item.input_vat_amount, item.input_vat, item.supplier_vat_amount,
       item.supplier_tax_amount, item.purchase_vat_amount, item.cost_vat_amount
     );
-    const supplierRate = Math.max(0, firstNumber(item.supplier_tax_rate, item.cost_tax_rate, item.purchase_tax_rate, item.tax_rate, defaultRate) ?? 0);
-    const supplierTaxIncluded = item.cost_tax_included ?? item.supplier_tax_included ?? true;
+    const costBreakdown = splitSupplierCost(costUnit * quantity, item, defaultRate);
     const inputVat = exempt
       ? 0
       : (explicitInputVat !== null
         ? Math.max(0, explicitInputVat)
-        : (supplierTaxIncluded
-          ? (supplierRate > 0 ? (costUnit * quantity) - ((costUnit * quantity) / (1 + supplierRate / 100)) : 0)
-          : (costUnit * quantity) * supplierRate / 100));
+        : costBreakdown.inputVat);
 
     totals.taxableSales += taxableSales;
     totals.exemptSales += exempt ? lineTotal : 0;
@@ -270,17 +299,22 @@ const AdminTaxReport = ({ supermarketId }) => {
       });
 
       supplierPurchases.forEach((purchase) => {
-        const tax = Math.max(0, firstNumber(purchase.tax_amount) ?? 0);
+        const tax = Math.max(0, supplierPurchaseVat(purchase, Number.isFinite(rate) && rate >= 0 ? rate : 18));
         supplierInvoiceVat += tax;
         const key = transactionDateKey(purchase.ordered_at || purchase.created_at);
         invoiceVatByDay.set(key, (invoiceVatByDay.get(key) || 0) + tax);
       });
 
-      const usingSupplierInvoices = supplierPurchases.length > 0;
-      const resolvedInputVat = usingSupplierInvoices ? supplierInvoiceVat : inputVat;
-      if (usingSupplierInvoices) {
-        // Replace cost-snapshot input VAT with the actual supplier invoice VAT
-        // so the difference is output VAT minus what was paid to suppliers.
+      // A manually entered/updated product still has a useful supplier cost
+      // snapshot on the receipt. Prefer that calculation so every sold line
+      // can extract VAT from its inclusive cost_price. Purchase-order VAT is a
+      // fallback only when this period has no costed inventory lines.
+      const usingCostSnapshots = costedLines > 0;
+      const usingSupplierInvoices = !usingCostSnapshots && supplierInvoiceVat > 0;
+      const resolvedInputVat = usingCostSnapshots ? inputVat : supplierInvoiceVat;
+      if (!usingCostSnapshots && usingSupplierInvoices) {
+        // No sold item had a usable cost snapshot, so show the actual supplier
+        // invoice VAT by purchase date instead.
         for (const day of byDay.values()) {
           day.inputVat = invoiceVatByDay.get(day.date) || 0;
           day.netVat = day.uraOutputVat - day.inputVat;
@@ -317,9 +351,11 @@ const AdminTaxReport = ({ supermarketId }) => {
         checkoutVat,
         uraOutputVat,
         inputVat: resolvedInputVat,
-        inputVatSource: usingSupplierInvoices
-          ? 'Approved supplier purchase orders in this period.'
-          : 'Sold-item cost snapshots; no supplier purchase order was available for this period.',
+        inputVatSource: usingCostSnapshots
+          ? 'Sold-item cost snapshots, including manually updated inventory costs; VAT is extracted from inclusive cost prices.'
+          : (usingSupplierInvoices
+            ? 'Approved supplier purchase orders in this period; no sold-item cost snapshot was available.'
+            : 'No supplier invoice or cost snapshot was available for this period.'),
         supplierPurchaseCount: supplierPurchases.length,
         netVat: uraOutputVat - resolvedInputVat,
         netSales,
@@ -348,9 +384,8 @@ const AdminTaxReport = ({ supermarketId }) => {
     label: day.date === 'Unknown date' ? day.date : dateLabel(day.date)
   })), [report.daily]);
 
-  const downloadCsv = () => {
-    const headers = ['Date', 'Transactions', 'Gross sales (UGX)', 'Net sales ex-VAT (UGX)', 'Taxable sales (UGX)', 'VAT-exempt sales (UGX)', 'Checkout VAT (UGX)', 'URA output VAT (UGX)', 'Supplier input VAT (UGX)', 'VAT difference (UGX)', 'Net stock cost ex-VAT (UGX)', 'Gross profit (UGX)'];
-    const rows = reportRows.map((day) => [
+  const exportHeaders = ['Date', 'Transactions', 'Gross sales (UGX)', 'Net sales ex-VAT (UGX)', 'Taxable sales (UGX)', 'VAT-exempt sales (UGX)', 'Checkout VAT (UGX)', 'URA output VAT (UGX)', 'Supplier input VAT (UGX)', 'VAT difference (UGX)', 'Net stock cost ex-VAT (UGX)', 'Gross profit (UGX)'];
+  const exportRows = reportRows.map((day) => [
       day.date,
       day.transactions,
       Math.round(day.grossSales),
@@ -363,8 +398,8 @@ const AdminTaxReport = ({ supermarketId }) => {
       Math.round(day.netVat),
       Math.round(day.netStockCost),
       day.grossProfit === null ? '' : Math.round(day.grossProfit)
-    ]);
-    rows.push([
+  ]);
+  const totalExportRow = [
       'TOTAL',
       report.transactionCount,
       Math.round(report.grossSales),
@@ -377,8 +412,10 @@ const AdminTaxReport = ({ supermarketId }) => {
       Math.round(report.netVat),
       Math.round(report.netStockCost),
       report.grossProfit === null ? '' : Math.round(report.grossProfit)
-    ]);
-    const csv = [headers, ...rows]
+  ];
+
+  const downloadCsv = () => {
+    const csv = [exportHeaders, ...exportRows, totalExportRow]
       .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
       .join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -387,6 +424,105 @@ const AdminTaxReport = ({ supermarketId }) => {
     link.download = `tax-report-${startDate}-to-${endDate}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadExcel = () => {
+    const workbook = XLSX.utils.book_new();
+    const summaryRows = [
+      ['SUPERMARKET VAT REPORT', ''],
+      ['Period', `${startDate} to ${endDate}`],
+      ['Checkout VAT', vatEnabled ? `Enabled (${vatRate}%)` : 'Disabled'],
+      ['Selling-price treatment', storeTaxIncluded ? 'VAT-inclusive' : 'Before VAT'],
+      [],
+      ['Metric', 'Amount (UGX)'],
+      ['Transactions', report.transactionCount],
+      ['Gross sales', Math.round(report.grossSales)],
+      ['Net sales ex-VAT', Math.round(report.netSales)],
+      ['Taxable sales', Math.round(report.taxableSales)],
+      ['VAT-exempt sales', Math.round(report.exemptSales)],
+      ['Checkout VAT', Math.round(report.checkoutVat)],
+      ['URA output VAT estimate', Math.round(report.uraOutputVat)],
+      ['Supplier/input VAT', Math.round(report.inputVat)],
+      ['VAT difference', Math.round(report.netVat)],
+      ['Net stock cost ex-VAT', Math.round(report.netStockCost)],
+      ['Gross profit', report.grossProfit === null ? '' : Math.round(report.grossProfit)],
+      ['Input VAT source', report.inputVatSource]
+    ];
+    const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+    summarySheet['!cols'] = [{ wch: 30 }, { wch: 34 }];
+    summarySheet['!freeze'] = { xSplit: 0, ySplit: 6 };
+    XLSX.utils.book_append_sheet(workbook, summarySheet, 'Summary');
+
+    const dailySheet = XLSX.utils.aoa_to_sheet([exportHeaders, ...exportRows, totalExportRow]);
+    dailySheet['!cols'] = [
+      { wch: 14 }, { wch: 13 }, { wch: 18 }, { wch: 21 }, { wch: 18 }, { wch: 20 },
+      { wch: 18 }, { wch: 20 }, { wch: 22 }, { wch: 19 }, { wch: 24 }, { wch: 18 }
+    ];
+    dailySheet['!freeze'] = { xSplit: 0, ySplit: 1 };
+    XLSX.utils.book_append_sheet(workbook, dailySheet, 'Daily Detail');
+
+    XLSX.writeFile(workbook, `vat-report-${startDate}-to-${endDate}.xlsx`);
+  };
+
+  const downloadPdf = () => {
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const title = 'SUPERMARKET VAT REPORT';
+    const formatAmount = (value) => `UGX ${Math.round(Number(value) || 0).toLocaleString('en-UG')}`;
+
+    doc.setFillColor(20, 33, 61);
+    doc.rect(0, 0, pageWidth, 28, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(17);
+    doc.text(title, 14, 12);
+    doc.setFontSize(9);
+    doc.text(`Period: ${startDate} to ${endDate}`, 14, 20);
+    doc.text(vatEnabled ? `Checkout VAT: enabled (${vatRate}%)` : 'Checkout VAT: disabled', pageWidth - 14, 20, { align: 'right' });
+
+    doc.setTextColor(31, 41, 55);
+    doc.setFontSize(11);
+    doc.text('Summary', 14, 38);
+    autoTable(doc, {
+      startY: 42,
+      margin: { left: 14, right: 14 },
+      theme: 'grid',
+      head: [['Transactions', 'Gross sales', 'Net sales ex-VAT', 'Output VAT', 'Input VAT', 'VAT difference', 'Net stock cost', 'Gross profit']],
+      body: [[
+        report.transactionCount.toLocaleString(),
+        formatAmount(report.grossSales),
+        formatAmount(report.netSales),
+        formatAmount(report.uraOutputVat),
+        formatAmount(report.inputVat),
+        formatAmount(report.netVat),
+        formatAmount(report.netStockCost),
+        report.grossProfit === null ? 'Not available' : formatAmount(report.grossProfit)
+      ]],
+      styles: { fontSize: 8, cellPadding: 2.5, halign: 'center' },
+      headStyles: { fillColor: [31, 111, 74], textColor: [255, 255, 255], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [245, 247, 250] }
+    });
+
+    const detailStart = (doc.lastAutoTable?.finalY || 70) + 10;
+    doc.setFontSize(11);
+    doc.text('Daily detail', 14, detailStart - 3);
+    autoTable(doc, {
+      startY: detailStart,
+      margin: { left: 10, right: 10, bottom: 15 },
+      theme: 'grid',
+      head: [exportHeaders],
+      body: [...exportRows, totalExportRow],
+      styles: { fontSize: 6.2, cellPadding: 1.6, overflow: 'linebreak', halign: 'right' },
+      columnStyles: { 0: { halign: 'left' }, 1: { halign: 'center' } },
+      headStyles: { fillColor: [20, 33, 61], textColor: [255, 255, 255], fontSize: 6.2 },
+      footStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: 'bold' },
+      didDrawPage: () => {
+        doc.setFontSize(7);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Page ${doc.internal.getNumberOfPages()} · VAT report · ${startDate} to ${endDate}`, pageWidth / 2, pageHeight - 6, { align: 'center' });
+      }
+    });
+    doc.save(`vat-report-${startDate}-to-${endDate}.pdf`);
   };
 
   return (
@@ -405,6 +541,12 @@ const AdminTaxReport = ({ supermarketId }) => {
           </button>
           <button type="button" onClick={downloadCsv} disabled={loading || report.daily.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
             <FiDownload /> Export CSV
+          </button>
+          <button type="button" onClick={downloadExcel} disabled={loading || report.daily.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">
+            <FiFileText /> Excel
+          </button>
+          <button type="button" onClick={downloadPdf} disabled={loading || report.daily.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-rose-700 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50">
+            <FiFileText /> PDF
           </button>
         </div>
       </div>

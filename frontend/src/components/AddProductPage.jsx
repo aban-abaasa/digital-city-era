@@ -679,7 +679,7 @@ const AddProductPage = ({
                         : <p className="ap-hint">What your customer pays</p>}
                     </div>
                     <div>
-                      <label htmlFor="ap-cost" className="ap-label">Cost price <span className="font-normal" style={{ color: 'var(--ap-muted)' }}>(optional)</span></label>
+                      <label htmlFor="ap-cost" className="ap-label">Cost price <span className="font-normal" style={{ color: 'var(--ap-muted)' }}>(supplier VAT included · optional)</span></label>
                       <div className="relative">
                         <span className="ap-prefix">UGX</span>
                         <input
@@ -694,7 +694,7 @@ const AddProductPage = ({
                           onChange={(e) => setProduct((previous) => ({ ...previous, cost_price: Math.max(0, parseFloat(e.target.value) || 0) }))}
                         />
                       </div>
-                      <p className="ap-hint">What you paid. Lets us show your profit</p>
+                      <p className="ap-hint">Enter the amount you paid to the supplier, including any VAT already on the supplier invoice. Reports split it into net cost and input VAT.</p>
                     </div>
                   </div>
 
@@ -982,7 +982,7 @@ const AddProductPage = ({
               <section className="ap-card" ref={gridRef}>
                 <input type="file" accept="image/*" ref={photoInputRef} onChange={handleRowPhoto} className="hidden" />
                 <div className="ap-row ap-row-head mb-2" aria-hidden="true">
-                  <span>Product name</span><span>Price (UGX)</span><span>Cost (UGX)</span><span>In stock</span><span />
+                  <span>Product name</span><span>Price (UGX)</span><span>Cost incl. VAT (UGX)</span><span>In stock</span><span />
                 </div>
                 <div className="space-y-2">
                   {rows.map((row) => {
